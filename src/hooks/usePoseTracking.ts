@@ -1,103 +1,31 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  CaptureQualityStatus,
-  DetectedPersonCandidate,
-  ExerciseWithAssignment,
-  AnatomicalSide,
-  LiveSessionState,
-  NormalizedPoseFrame,
-  PoseSourceType,
-  RepetitionMetric,
-  SessionAssessmentReport,
-  SupportedLanguage,
-  TemporalInferenceResult,
-} from '../types';
+import { CaptureQualityStatus, DetectedPersonCandidate, ExerciseWithAssignment, LiveSessionState, NormalizedPoseFrame, PoseSourceType, RepetitionMetric, SessionAssessmentReport, SupportedLanguage, TemporalInferenceResult, AnatomicalSide } from '../types';
 import { findTappedPersonCandidate } from '../utils/geometry';
 import { temporalModelService } from '../services/inference/temporalModelService';
-import {
-  getMobiPhysioExerciseByAppId,
-  MOBIPHYSIO_QUALITY_MODEL_CONFIG,
-  MobiPhysioExerciseKey,
-} from '../services/ai/mobiphysioModelConfig';
-import {
-  getMobiPhysioV2ExerciseByAppId,
-  MOBIPHYSIO_V2_MODEL_CONFIG,
-  MobiPhysioEaaqItemKey,
-  MobiPhysioPaperExerciseCode,
-} from '../services/ai/mobiphysioV2ModelConfig';
-import {
-  mobiphysioV2InferenceService,
-  MobiPhysioV2InferenceService,
-} from '../services/ai/mobiphysioV2InferenceService';
-import {
-  getRehab246ExerciseByAppId,
-  REHAB246_MODEL_CONFIG,
-  Rehab246ExerciseKey,
-  Rehab246PaperExerciseCode,
-} from '../services/ai/rehab246ModelConfig';
-import {
-  rehab246InferenceService,
-  Rehab246InferenceService,
-} from '../services/ai/rehab246InferenceService';
-import {
-  applyRehab246EvaluationUpdate,
-  createInitialRehab246StabilitySnapshot,
-  REHAB246_DEFAULT_TRACKING_GRACE_FRAMES,
-  Rehab246StabilitySnapshot,
-} from '../services/ai/rehab246Evaluation';
+import { getMobiPhysioExerciseByAppId, MOBIPHYSIO_QUALITY_MODEL_CONFIG, MobiPhysioExerciseKey } from '../services/ai/mobiphysioModelConfig';
+import { getMobiPhysioV2ExerciseByAppId, MOBIPHYSIO_V2_MODEL_CONFIG, MobiPhysioEaaqItemKey, MobiPhysioPaperExerciseCode } from '../services/ai/mobiphysioV2ModelConfig';
+import { mobiphysioV2InferenceService, MobiPhysioV2InferenceService } from '../services/ai/mobiphysioV2InferenceService';
+import { getRehab246ExerciseByAppId, REHAB246_MODEL_CONFIG, Rehab246ExerciseKey, Rehab246PaperExerciseCode } from '../services/ai/rehab246ModelConfig';
+import { rehab246InferenceService, Rehab246InferenceService } from '../services/ai/rehab246InferenceService';
+import { getStage1ExerciseByAppId, STAGE1_MODEL_CONFIG, Stage1ExerciseKey } from '../services/ai/stage1ExerciseModelConfig';
+import { stage1ExerciseInferenceService, Stage1ExerciseInferenceService, Stage1StabilityTracker } from '../services/ai/stage1ExerciseInferenceService';
 import { PoseSequenceBuffer } from '../services/ai/poseSequenceBuffer';
-import {
-  rehabiqOnnxService,
-  RehabIQQualityOnnxService,
-} from '../services/ai/rehabiqOnnxService';
+import { rehabiqOnnxService, RehabIQQualityOnnxService } from '../services/ai/rehabiqOnnxService';
 import { ExerciseProtocol } from '../data/exerciseProtocols';
 import { exerciseProtocolService } from '../services/protocols/protocolService';
-import {
-  analyzeSupportedExerciseFrame,
-  MovementAnalysisResult,
-} from '../services/exerciseAnalysis';
-import {
-  DiscomfortSafetyGuidance,
-  GuidanceEngine,
-  GuidanceEvaluationResult,
-} from '../services/exerciseAnalysis/guidanceEngine';
-import {
-  liveCoachAdapter,
-  LiveCoachGuidanceAdapter,
-} from '../services/rag/liveCoachAdapter';
-import {
-  interpolateShortPoseGaps,
-  normalizeToCommon17Joints,
-} from '../services/pose/poseNormalizer';
+import { analyzeSupportedExerciseFrame, MovementAnalysisResult } from '../services/exerciseAnalysis';
+import { DiscomfortSafetyGuidance, GuidanceEngine, GuidanceEvaluationResult } from '../services/exerciseAnalysis/guidanceEngine';
+import { liveCoachAdapter, LiveCoachGuidanceAdapter } from '../services/rag/liveCoachAdapter';
+import { interpolateShortPoseGaps, normalizeToCommon17Joints } from '../services/pose/poseNormalizer';
 import { evaluateCaptureQualityGate } from '../services/pose/qualityGate';
-import {
-  createInitialRuleEngineState,
-  processFrameWithRuleEngine,
-  resetPendingRepetitionCycle,
-  RuleEngineState,
-} from '../services/pose/ruleEngine';
-import {
-  PatientFocusStatus,
-  PersonTracker,
-  TrackedPerson,
-} from '../services/pose/personTracker';
+import { createInitialRuleEngineState, processFrameWithRuleEngine, RuleEngineState, resetPendingRepetitionCycle } from '../services/pose/ruleEngine';
+import { PatientFocusStatus, PersonTracker, TrackedPerson } from '../services/pose/personTracker';
 import { azureSpeechService } from '../services/speech/azureSpeechService';
+import { applyRehab246EvaluationUpdate, createInitialRehab246StabilitySnapshot, REHAB246_DEFAULT_TRACKING_GRACE_FRAMES, Rehab246StabilitySnapshot } from '../services/ai/rehab246Evaluation';
 import { apiClient } from '../services/api/apiClient';
 import { CAPTURE_QUALITY_CONSTANTS } from '../constants/pose';
-import {
-  createWorkingSideLock,
-  getExerciseLateralityPolicy,
-  resolveAuthoritativeSessionLaterality,
-  WorkingSideLock,
-} from '../services/pose/laterality';
-import {
-  advanceBilateralTransition,
-  BilateralWorkflowState,
-  createInitialBilateralWorkflowState,
-  pauseBilateralWorkflow,
-  recordAcceptedBilateralRepetition,
-  resumeBilateralWorkflow,
-} from '../services/pose/bilateralWorkflow';
+import { createWorkingSideLock, getExerciseLateralityPolicy, resolveAuthoritativeSessionLaterality, WorkingSideLock } from '../services/pose/laterality';
+import { advanceBilateralTransition, BilateralWorkflowState, createInitialBilateralWorkflowState, pauseBilateralWorkflow, recordAcceptedBilateralRepetition, resumeBilateralWorkflow } from '../services/pose/bilateralWorkflow';
 
 export type LiveOnnxQualityStatus =
   | 'unsupported'
@@ -196,6 +124,34 @@ export interface LiveMobiPhysioV2State {
   modelVersion: string;
 }
 
+export type LiveStage1GuardStatus =
+  | 'unsupported'
+  | 'buffering'
+  | 'scanning'
+  | 'verified'
+  | 'mismatch'
+  | 'error';
+
+export interface LiveStage1GuardState {
+  status: LiveStage1GuardStatus;
+  isSupportedExercise: boolean;
+  bufferedFrames: number;
+  minRequiredFrames: number;
+  detectedExerciseKey: Stage1ExerciseKey | null;
+  detectedAppExerciseId: number | null;
+  detectedDisplayNameEn: string | null;
+  detectedDisplayNameUr: string | null;
+  confidence: number | null;
+  consecutiveMatches: number;
+  requiredConsecutive: number;
+  isMismatchActive: boolean;
+  lastLatencyMs: number | null;
+  lastUpdatedAtMs: number | null;
+  errorMessage: string | null;
+  modelName: string;
+  modelVersion: string;
+}
+
 export interface UsePoseTrackingOptions {
   exercise: ExerciseWithAssignment;
   poseSource: PoseSourceType;
@@ -208,6 +164,8 @@ export interface UsePoseTrackingOptions {
   mobiphysioV2Service?: MobiPhysioV2InferenceService;
   /** Optional REHAB24-6 inference service instance (defaults to singleton rehab246InferenceService). */
   rehab246Service?: Rehab246InferenceService;
+  /** Optional Stage 1 Exercise Recognition service instance (defaults to singleton stage1ExerciseInferenceService). */
+  stage1Service?: Stage1ExerciseInferenceService;
   /** Minimum interval between live ONNX/REHAB24-6 inference calls in milliseconds (default: 2000ms). */
   onnxInferenceIntervalMs?: number;
   /** Optional protocol override (e.g. therapist-approved protocol version). */
@@ -376,6 +334,31 @@ function createInitialOnnxQualityState(
   };
 }
 
+function createInitialStage1GuardState(
+  appExerciseId: number,
+): LiveStage1GuardState {
+  const mapping = getStage1ExerciseByAppId(appExerciseId);
+  return {
+    status: mapping ? 'buffering' : 'unsupported',
+    isSupportedExercise: mapping !== null,
+    bufferedFrames: 0,
+    minRequiredFrames: STAGE1_MODEL_CONFIG.MIN_LIVE_FRAMES,
+    detectedExerciseKey: null,
+    detectedAppExerciseId: null,
+    detectedDisplayNameEn: null,
+    detectedDisplayNameUr: null,
+    confidence: null,
+    consecutiveMatches: 0,
+    requiredConsecutive: STAGE1_MODEL_CONFIG.MIN_CONSECUTIVE_WINDOWS,
+    isMismatchActive: false,
+    lastLatencyMs: null,
+    lastUpdatedAtMs: null,
+    errorMessage: null,
+    modelName: STAGE1_MODEL_CONFIG.MODEL_NAME,
+    modelVersion: STAGE1_MODEL_CONFIG.MODEL_VERSION,
+  };
+}
+
 export function usePoseTracking({
   exercise,
   poseSource,
@@ -385,6 +368,7 @@ export function usePoseTracking({
   onnxService = rehabiqOnnxService,
   mobiphysioV2Service = mobiphysioV2InferenceService,
   rehab246Service = rehab246InferenceService,
+  stage1Service = stage1ExerciseInferenceService,
   onnxInferenceIntervalMs = 2000,
   protocolOverride,
   coachAdapter = liveCoachAdapter,
@@ -584,8 +568,18 @@ export function usePoseTracking({
     useState<LiveMobiPhysioV2State>(() =>
       createInitialMobiPhysioV2State(exercise.exercise_id),
     );
+  const [stage1GuardState, setStage1GuardState] =
+    useState<LiveStage1GuardState>(() =>
+      createInitialStage1GuardState(exercise.exercise_id),
+    );
 
   const trackerRef = useRef<PersonTracker>(new PersonTracker(45));
+  const stage1BufferRef = useRef<NormalizedPoseFrame[]>([]);
+  const stage1TrackerRef = useRef<Stage1StabilityTracker>(
+    new Stage1StabilityTracker(STAGE1_MODEL_CONFIG.MIN_CONSECUTIVE_WINDOWS),
+  );
+  const stage1MismatchActiveRef = useRef<boolean>(false);
+  const lastStage1InferenceMsRef = useRef<number>(0);
   const sequenceBufferRef = useRef<NormalizedPoseFrame[]>([]);
   const activeRepFramesRef = useRef<NormalizedPoseFrame[]>([]);
   const onnxSequenceBufferRef = useRef<PoseSequenceBuffer>(
@@ -1037,6 +1031,28 @@ export function usePoseTracking({
       setMobiphysioV2State(createInitialMobiPhysioV2State(exercise.exercise_id));
     }
 
+    stage1BufferRef.current = [];
+    stage1TrackerRef.current.reset();
+    stage1MismatchActiveRef.current = false;
+    lastStage1InferenceMsRef.current = 0;
+    const stage1Mapping = getStage1ExerciseByAppId(exercise.exercise_id);
+    if (stage1Mapping) {
+      const initStage1 = stage1Service.initialize();
+      setStage1GuardState(
+        initStage1.success
+          ? createInitialStage1GuardState(exercise.exercise_id)
+          : {
+              ...createInitialStage1GuardState(exercise.exercise_id),
+              status: 'error',
+              errorMessage:
+                initStage1.errorMessage ??
+                'Unable to load Stage 1 exercise recognition model.',
+            },
+      );
+    } else {
+      setStage1GuardState(createInitialStage1GuardState(exercise.exercise_id));
+    }
+
     const mapping = getMobiPhysioExerciseByAppId(exercise.exercise_id);
     if (!mapping) {
       setOnnxQualityState(createInitialOnnxQualityState(exercise.exercise_id, false));
@@ -1073,7 +1089,7 @@ export function usePoseTracking({
       onnxGenerationRef.current += 1;
       onnxInFlightRef.current = false;
     };
-  }, [exercise.exercise_id, sessionId, onnxService, mobiphysioV2Service, rehab246Service]);
+  }, [exercise.exercise_id, sessionId, onnxService, mobiphysioV2Service, rehab246Service, stage1Service]);
 
   const resetOnnxQualitySequence = useCallback(() => {
     onnxSequenceBufferRef.current.reset(exercise.exercise_id);
@@ -1205,6 +1221,22 @@ export function usePoseTracking({
           mobiphysioV2BufferRef.current = [];
           setMobiphysioV2State(prev =>
             prev.isSupportedExercise ? { ...prev, bufferedFrames: 0 } : prev,
+          );
+        }
+        if (stage1BufferRef.current.length > 0) {
+          stage1BufferRef.current = [];
+          stage1TrackerRef.current.reset();
+          stage1MismatchActiveRef.current = false;
+          setStage1GuardState(prev =>
+            prev.isSupportedExercise
+              ? {
+                  ...prev,
+                  status: 'buffering',
+                  bufferedFrames: 0,
+                  consecutiveMatches: 0,
+                  isMismatchActive: false,
+                }
+              : prev,
           );
         }
         trackingStatsRef.current.totalFrames += 1;
@@ -1417,11 +1449,83 @@ export function usePoseTracking({
         }
       }
 
+      // Stage 1 Exercise Recognition Verification Guard (8 harmonized exercises, 2-window stability @ >= 0.75)
+      const stage1Mapping = getStage1ExerciseByAppId(exercise.exercise_id);
+      if (stage1Mapping) {
+        const torsoPresent =
+          !latestFrame.joints.left_shoulder?.isMissing &&
+          !latestFrame.joints.right_shoulder?.isMissing &&
+          !latestFrame.joints.left_hip?.isMissing &&
+          !latestFrame.joints.right_hip?.isMissing;
+
+        if (torsoPresent) {
+          if (
+            stage1BufferRef.current.length >=
+            STAGE1_MODEL_CONFIG.MAX_BUFFER_FRAMES
+          ) {
+            stage1BufferRef.current.shift();
+          }
+          stage1BufferRef.current.push(latestFrame);
+          const s1Len = stage1BufferRef.current.length;
+          const s1Min = STAGE1_MODEL_CONFIG.MIN_LIVE_FRAMES;
+          const s1IntervalMs = Math.min(onnxInferenceIntervalMs, 1500);
+          const s1CadenceElapsed =
+            lastStage1InferenceMsRef.current === 0 ||
+            timestampMs - lastStage1InferenceMsRef.current >= s1IntervalMs;
+
+          if (s1Len >= s1Min && s1CadenceElapsed) {
+            lastStage1InferenceMsRef.current = timestampMs;
+            const s1Pred = stage1Service.predictFromPoseFrames(
+              stage1BufferRef.current,
+              { confidenceThreshold: STAGE1_MODEL_CONFIG.CONFIDENCE_THRESHOLD },
+            );
+            const snap = stage1TrackerRef.current.evaluateForAssignedExercise(
+              s1Pred,
+              exercise.exercise_id,
+            );
+            const isMismatch = snap.verdict === 'mismatch';
+            stage1MismatchActiveRef.current = isMismatch;
+
+            setStage1GuardState(prev => ({
+              ...prev,
+              status:
+                snap.verdict === 'verified'
+                  ? 'verified'
+                  : snap.verdict === 'mismatch'
+                    ? 'mismatch'
+                    : snap.verdict === 'error'
+                      ? 'error'
+                      : 'scanning',
+              bufferedFrames: s1Len,
+              detectedExerciseKey:
+                snap.confirmedExerciseKey ?? s1Pred.topCandidateExercise,
+              detectedAppExerciseId:
+                snap.confirmedAppExerciseId ?? s1Pred.topCandidateAppExerciseId,
+              detectedDisplayNameEn:
+                snap.confirmedDisplayNameEn ?? s1Pred.displayNameEn,
+              detectedDisplayNameUr:
+                snap.confirmedDisplayNameUr ?? s1Pred.displayNameUr,
+              confidence: snap.confirmedConfidence ?? s1Pred.confidence,
+              consecutiveMatches: snap.consecutiveMatches,
+              isMismatchActive: isMismatch,
+              lastLatencyMs: s1Pred.latencyMs,
+              lastUpdatedAtMs: Date.now(),
+              errorMessage: s1Pred.success ? null : (s1Pred.errorMessage ?? null),
+            }));
+          } else if (s1Len === 1 || s1Len % 5 === 0 || s1Len === s1Min) {
+            setStage1GuardState(prev => ({
+              ...prev,
+              bufferedFrames: s1Len,
+            }));
+          }
+        }
+      }
+
       // Accumulate validated frames for MobiPhysio v2 Correct/Incorrect + EAAQ biomechanical model (E01, E03, E05, E07, E08)
       const mobiV2Mapping = getMobiPhysioV2ExerciseByAppId(exercise.exercise_id);
-      if (mobiV2Mapping) {
-        // Side-profile exercises (Hip Flexion E07, Lumbar Flexion E08) may occlude the far-side
-        // shoulder/hip; accept either complete side so temporal buffering stays responsive.
+      if (mobiV2Mapping && !stage1MismatchActiveRef.current) {
+        // Side-profile exercises may occlude the far-side shoulder/hip;
+        // accept either complete side so temporal buffering stays responsive.
         const leftTorsoReady =
           !latestFrame.joints.left_shoulder?.isMissing &&
           !latestFrame.joints.left_hip?.isMissing;
@@ -1528,6 +1632,7 @@ export function usePoseTracking({
       const rehab246Mapping = getRehab246ExerciseByAppId(exercise.exercise_id);
       const rehab246LowerBodyReady = Boolean(
         rehab246Mapping &&
+          !stage1MismatchActiveRef.current &&
           !latestFrame.joints.left_hip?.isMissing &&
           !latestFrame.joints.right_hip?.isMissing &&
           !latestFrame.joints.left_knee?.isMissing &&
@@ -2080,6 +2185,7 @@ export function usePoseTracking({
       selectedWorkingSide,
       sessionId,
       setIsPausedByUser,
+      stage1Service,
       targetRangeDeg,
       effectiveConfirmed,
       workingSideConfirmed,
@@ -2139,6 +2245,7 @@ export function usePoseTracking({
     onnxQualityState,
     mobiphysioV2State,
     rehab246State,
+    stage1GuardState,
     resetOnnxQualitySequence,
     activeProtocol,
     activeTargetRangeDeg,

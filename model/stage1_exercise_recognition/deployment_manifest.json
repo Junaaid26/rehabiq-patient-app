@@ -1,0 +1,70 @@
+{
+  "model_name": "RehabIQ Stage 1 Exercise Recognition (Stage1_GRU)",
+  "model_version": "1.0.0",
+  "architecture": "Conv1D(48,k=5,s=2,ReLU)+BN+BiGRU(48)+GRU(32)+Dense(32,ReLU)+Dense(8,softmax)",
+  "trainable_params": 58344,
+  "runtime_format": "zero_dependency_float32_json_gru",
+  "artifacts": {
+    "weights_json": "stage1_exercise_gru_weights.json",
+    "parity_fixtures_json": "Stage1_Exercise_Parity_Fixtures.json",
+    "keras_checkpoint": "stage1_exercise_recognition_best.keras",
+    "tflite_export": "stage1_exercise_recognition_best.tflite"
+  },
+  "input_contract": {
+    "joints": 17,
+    "channels_used": [
+      "x",
+      "y",
+      "z"
+    ],
+    "temporal_resampling": "uniform_linear_interpolation_to_144_valid_frames",
+    "normalization": "mid_hip_centering_plus_median_torso_length_scale_clipped_[-4,4]",
+    "engineered_features": 67,
+    "min_live_frames": 45
+  },
+  "guardrails": {
+    "confidence_threshold": 0.75,
+    "min_consecutive_windows": 2,
+    "respects_physio_unlock_lock": true
+  },
+  "classes": [
+    "Forward_Lunge",
+    "Hip_Flexion",
+    "Leg_Abduction",
+    "Lumbar_Flexion",
+    "Shoulder_Abduction",
+    "Shoulder_Circumduction",
+    "Shoulder_External_Rotation",
+    "Squat"
+  ],
+  "app_exercise_id_map": {
+    "Shoulder_Abduction": 1,
+    "Shoulder_External_Rotation": 2,
+    "Shoulder_Circumduction": 3,
+    "Hip_Flexion": 5,
+    "Leg_Abduction": 6,
+    "Squat": 7,
+    "Forward_Lunge": 9,
+    "Lumbar_Flexion": 10
+  },
+  "stage2_routing_targets": {
+    "Forward_Lunge": "rehab24_6_biomech_v1/Forward_Lunge",
+    "Leg_Abduction": "rehab24_6_biomech_v1/Leg_Abduction",
+    "Squat": "rehab24_6_biomech_v1/Squat",
+    "Hip_Flexion": "mobiphysio_ae_onnx/Hip_Flexion",
+    "Lumbar_Flexion": "mobiphysio_ae_onnx/Lumbar_Flexion",
+    "Shoulder_Abduction": "mobiphysio_ae_onnx/Shoulder_Abduction",
+    "Shoulder_Circumduction": "mobiphysio_ae_onnx/Shoulder_Circumduction",
+    "Shoulder_External_Rotation": "mobiphysio_ae_onnx/Shoulder_External_Rotation"
+  },
+  "verification": {
+    "validation_accuracy": 0.9950738916256158,
+    "validation_macro_f1": 0.9962169203152649,
+    "test_accuracy": 0.9754299754299754,
+    "test_macro_f1": 0.9678111521768926,
+    "test_weighted_f1": 0.975412005139503,
+    "independent_participants": 67,
+    "keras_vs_json_max_abs_diff": 1.7881393432617188e-07,
+    "parity_fixture_count": 8
+  }
+}

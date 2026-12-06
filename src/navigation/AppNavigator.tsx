@@ -15,6 +15,7 @@ import { CameraSetupScreen } from '../screens/camera-setup/CameraSetupScreen';
 import { RehabIQCoachScreen } from '../screens/coach/RehabIQCoachScreen';
 import { PatientDashboardScreen } from '../screens/dashboard/PatientDashboardScreen';
 import { ExerciseLibraryScreen } from '../screens/exercises/ExerciseLibraryScreen';
+import { AutoDetectExerciseScreen } from '../screens/live-tracking/AutoDetectExerciseScreen';
 import { LiveExerciseTrackingScreen } from '../screens/live-tracking/LiveExerciseTrackingScreen';
 import { PatientProfileScreen } from '../screens/profile/PatientProfileScreen';
 import { SessionSummaryScreen } from '../screens/session-summary/SessionSummaryScreen';
@@ -29,6 +30,7 @@ export type ActiveRoute =
     initialSelectedId?: number;
   }
   | { name: 'CameraSetup'; exercise: ExerciseWithAssignment }
+  | { name: 'AutoDetectExercise' }
   | {
     name: 'LiveTracking';
     exercise: ExerciseWithAssignment;
@@ -245,6 +247,8 @@ export const AppNavigator: React.FC = () => {
             scrollToDetails: path.includes('details'),
           });
         }
+      } else if (path === 'route/auto-detect') {
+        setRoute({ name: 'AutoDetectExercise' });
       } else if (path === 'route/coach') {
         setRoute({ name: 'RehabIQCoach' });
       } else if (path === 'route/profile') {
@@ -317,7 +321,9 @@ export const AppNavigator: React.FC = () => {
     exercises[5];
 
   const isFullScreenRoute =
-    route.name === 'CameraSetup' || route.name === 'LiveTracking';
+    route.name === 'CameraSetup' ||
+    route.name === 'LiveTracking' ||
+    route.name === 'AutoDetectExercise';
   const Container = isFullScreenRoute ? View : SafeAreaView;
 
   return (
@@ -334,6 +340,10 @@ export const AppNavigator: React.FC = () => {
             onStartAssignedExercise={exercise => {
               setScrollOffsetY(undefined);
               setRoute({ name: 'CameraSetup', exercise });
+            }}
+            onOpenAutoDetect={() => {
+              setScrollOffsetY(undefined);
+              setRoute({ name: 'AutoDetectExercise' });
             }}
             onNavigateToCoach={() => {
               setScrollOffsetY(undefined);
@@ -397,6 +407,27 @@ export const AppNavigator: React.FC = () => {
               setRoute({
                 name: 'LiveTracking',
                 exercise: latestEx,
+                lockedPersonId,
+              });
+            }}
+          />
+        )}
+
+        {route.name === 'AutoDetectExercise' && (
+          <AutoDetectExerciseScreen
+            onBack={() => {
+              setScrollOffsetY(undefined);
+              setRoute({ name: 'Dashboard' });
+            }}
+            onNavigateToLibrary={() => {
+              setScrollOffsetY(undefined);
+              setRoute({ name: 'ExerciseLibrary' });
+            }}
+            onStartDetectedUnlockedExercise={(exercise, lockedPersonId) => {
+              setScrollOffsetY(undefined);
+              setRoute({
+                name: 'LiveTracking',
+                exercise,
                 lockedPersonId,
               });
             }}

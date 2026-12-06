@@ -125,6 +125,7 @@ export const LiveExerciseTrackingScreen: React.FC<LiveExerciseTrackingScreenProp
     onnxQualityState,
     mobiphysioV2State,
     rehab246State,
+    stage1GuardState,
     activeProtocol,
     activeTargetRangeDeg,
     pendingTargetRangeDeg,
@@ -184,6 +185,7 @@ export const LiveExerciseTrackingScreen: React.FC<LiveExerciseTrackingScreenProp
   const prevRepCountRef = useRef<number>(0);
   const prevRejectedCountRef = useRef<number>(0);
   const hasSpokenIntroRef = useRef<boolean>(false);
+  const lastStage1MismatchSpeechMsRef = useRef<number>(0);
 
   const handleGoBack = useCallback(() => {
     azureSpeechService.stopSpeech();
@@ -298,6 +300,37 @@ export const LiveExerciseTrackingScreen: React.FC<LiveExerciseTrackingScreenProp
       );
     }
   }, [ruleState.rejectedCount, ruleState.allViolations, language]);
+
+  // 5. Throttled Stage 1 wrong-exercise voice reminder when patient performs a different exercise
+  React.useEffect(() => {
+    if (stage1GuardState.status !== 'mismatch') {
+      return;
+    }
+    const now = Date.now();
+    if (now - lastStage1MismatchSpeechMsRef.current < 8000) {
+      return;
+    }
+    lastStage1MismatchSpeechMsRef.current = now;
+    const detectedEn = stage1GuardState.detectedDisplayNameEn ?? 'another exercise';
+    const detectedUr = stage1GuardState.detectedDisplayNameUr ?? 'مختلف ورزش';
+    const assignedEn = exercise.clinical_alias ?? exercise.name;
+    const assignedUr = exercise.name_ur;
+    void azureSpeechService.speakCue(
+      `Detected ${detectedEn}. Please perform your assigned exercise, ${assignedEn}.`,
+      `${detectedUr} کی شناخت ہوئی ہے۔ براہ کرم اپنی تفویض شدہ ورزش ${assignedUr} کریں۔`,
+      language,
+      now,
+      true,
+    );
+  }, [
+    stage1GuardState.status,
+    stage1GuardState.detectedDisplayNameEn,
+    stage1GuardState.detectedDisplayNameUr,
+    exercise.clinical_alias,
+    exercise.name,
+    exercise.name_ur,
+    language,
+  ]);
 
   const [cameraPosition, setCameraPosition] = useState<'front' | 'back'>('front');
   const device = useCameraDevice(cameraPosition);
@@ -921,6 +954,64 @@ export const LiveExerciseTrackingScreen: React.FC<LiveExerciseTrackingScreenProp
             {isUr ? <Text style={styles.hiddenA11y}>FORM</Text> : null}
           </View>
         </View>
+
+        {/* Stage 1 Exercise Recognition Verification Guard Pill */}
+        {stage1GuardState.isSupportedExercise ? (
+          <View style={styles.stage1GuardRow}>
+            {stage1GuardState.status === 'verified' ? (
+              <View
+                testID="stage1-guard-verified"
+                style={[styles.stage1Pill, styles.stage1VerifiedPill]}>
+                <Text style={styles.stage1VerifiedText}>
+                  {`✓ ${strings.liveTracking.stage1Label} • ${strings.liveTracking.stage1VerifiedPrefix}: ${
+                    isUr
+                      ? (stage1GuardState.detectedDisplayNameUr ?? exercise.name_ur)
+                      : (stage1GuardState.detectedDisplayNameEn ?? exercise.name)
+                  }${
+                    stage1GuardState.confidence !== null
+                      ? ` (${Math.round(stage1GuardState.confidence * 100)}%)`
+                      : ''
+                  }`}
+                </Text>
+              </View>
+            ) : stage1GuardState.status === 'mismatch' ? (
+              <View
+                testID="stage1-guard-mismatch"
+                style={[styles.stage1Pill, styles.stage1MismatchPill]}>
+                <Text style={[styles.stage1MismatchTitle, isUr && styles.textRight]}>
+                  {`⚠ ${strings.liveTracking.stage1MismatchPrefix}: ${
+                    isUr
+                      ? (stage1GuardState.detectedDisplayNameUr ??
+                        stage1GuardState.detectedExerciseKey)
+                      : (stage1GuardState.detectedDisplayNameEn ??
+                        stage1GuardState.detectedExerciseKey)
+                  }${
+                    stage1GuardState.confidence !== null
+                      ? ` (${Math.round(stage1GuardState.confidence * 100)}%)`
+                      : ''
+                  }`}
+                </Text>
+                <Text style={[styles.stage1MismatchSub, isUr && styles.textRight]}>
+                  {`${strings.liveTracking.stage1MismatchInstruction}: ${
+                    isUr
+                      ? exercise.name_ur
+                      : (exercise.clinical_alias ?? exercise.name)
+                  } • ${strings.liveTracking.stage1PausedStage2Note}`}
+                </Text>
+              </View>
+            ) : (
+              <View
+                testID="stage1-guard-buffering"
+                style={[styles.stage1Pill, styles.stage1ScanningPill]}>
+                <Text style={styles.stage1ScanningText}>
+                  {stage1GuardState.bufferedFrames < stage1GuardState.minRequiredFrames
+                    ? `${strings.liveTracking.stage1Label} • ${strings.liveTracking.stage1BufferingPrefix}: ${stage1GuardState.bufferedFrames}/${stage1GuardState.minRequiredFrames}`
+                    : `${strings.liveTracking.stage1Label} • ${strings.liveTracking.stage1Scanning}`}
+                </Text>
+              </View>
+            )}
+          </View>
+        ) : null}
 
         {/* On-Device AI Quality / Correctness Pill (MobiPhysio 5-Ex ONNX OR REHAB24-6 3-Ex Biomechanical Model) */}
         <View style={styles.aiQualityRow}>
@@ -1911,6 +2002,58 @@ const styles = StyleSheet.create({
   },
   rehab246IncorrectText: {
     color: '#FBBF24',
+  },
+  stage1GuardRow: {
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    marginTop: 4,
+    marginBottom: 4,
+    zIndex: 21,
+  },
+  stage1Pill: {
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 12,
+    borderWidth: 1,
+    maxWidth: '94%',
+  },
+  stage1VerifiedPill: {
+    backgroundColor: 'rgba(6, 78, 59, 0.88)',
+    borderColor: 'rgba(52, 211, 153, 0.7)',
+  },
+  stage1VerifiedText: {
+    color: '#A7F3D0',
+    fontSize: 11,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  stage1ScanningPill: {
+    backgroundColor: 'rgba(15, 23, 42, 0.82)',
+    borderColor: 'rgba(56, 189, 248, 0.45)',
+  },
+  stage1ScanningText: {
+    color: '#BAE6FD',
+    fontSize: 11,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  stage1MismatchPill: {
+    backgroundColor: 'rgba(127, 29, 29, 0.92)',
+    borderColor: 'rgba(251, 191, 36, 0.85)',
+    paddingVertical: 7,
+  },
+  stage1MismatchTitle: {
+    color: '#FDE68A',
+    fontSize: 12,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  stage1MismatchSub: {
+    color: '#FEE2E2',
+    fontSize: 10,
+    fontWeight: '600',
+    marginTop: 2,
+    textAlign: 'center',
   },
   anglesStripRow: {
     flexDirection: 'row',

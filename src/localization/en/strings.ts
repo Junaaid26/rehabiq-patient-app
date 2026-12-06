@@ -47,6 +47,11 @@ export const enStrings = {
     viewAll: 'View all',
     progressSessionsLabel: 'Sessions Done',
     progressAvgFormLabel: 'Avg. Form Score',
+    autoDetectCardTitle: 'AI Auto-Detect Exercise',
+    autoDetectCardSub:
+      'Start moving in front of the camera — Stage 1 AI identifies your exercise and opens Stage 2 if unlocked by your physiotherapist.',
+    autoDetectCardBadge: 'STAGE 1 AI • 8 EXERCISES',
+    autoDetectCta: 'Scan Exercise',
     progressTotalRepsLabel: 'Total Reps',
     progressUnlockedLabel: 'Assigned Plan',
     recentSessionsTitle: 'Recent Session History',
@@ -124,6 +129,13 @@ export const enStrings = {
     mobiphysioV2Correct: 'Correct',
     mobiphysioV2Incorrect: 'Incorrect',
     mobiphysioV2BufferingPrefix: 'Analyzing MobiPhysio movement',
+    stage1Label: 'Stage 1 AI',
+    stage1BufferingPrefix: 'Detecting exercise',
+    stage1Scanning: 'Confirming exercise…',
+    stage1VerifiedPrefix: 'Verified',
+    stage1MismatchPrefix: 'Wrong exercise detected',
+    stage1MismatchInstruction: 'Please perform your assigned exercise',
+    stage1PausedStage2Note: 'Stage 2 grading paused until assigned exercise resumes',
     physioGuideButton: 'Physio Guide',
     physioGuideTitle: 'Physiotherapist Exercise Guidelines',
     eaaqPrimaryLabel: 'Primary (PF)',
@@ -202,7 +214,26 @@ export const enStrings = {
     saveButton: 'Save',
     signOutButton: 'Sign Out',
   },
-  bilateral: {
+  autoDetect: {
+    screenTitle: 'AI Auto-Detect Exercise',
+    subtitle: 'Perform any movement in front of the camera for 3–5 seconds',
+    bufferingHint: 'Collecting pose frames',
+    scanningHint: 'Recognizing movement pattern…',
+    unlockedBadge: 'UNLOCKED IN CARE PLAN',
+    lockedBadge: 'LOCKED — NOT ASSIGNED',
+    unlockedHint:
+      'Verified against your physiotherapist care plan. Tap below to begin Stage 2 form tracking.',
+    lockedHint:
+      'This exercise is not unlocked in your care plan. Please ask your physiotherapist to assign it before tracking.',
+    startDetectedButton: 'Start Stage 2 Tracking',
+    scanAgainButton: 'Scan Another Exercise',
+    backToPlanButton: 'Back to Care Plan',
+    switchCameraButton: 'Flip',
+    backButton: 'Back',
+    confidenceLabel: 'Confidence',
+    supportedNote: 'Supports 8 RehabIQ exercises (5 MobiPhysio + 3 REHAB24-6)',
+  },
+bilateral: {
     leftOption: 'LEFT',
     rightOption: 'RIGHT',
     bothOption: 'BOTH',
@@ -246,6 +277,7 @@ export const enStrings = {
     reportRightForm: 'Right Form Score',
     reportCompletedSets: 'Completed Bilateral Sets',
     reportCompletionPct: 'Bilateral Completion',
+
   },
 };
 

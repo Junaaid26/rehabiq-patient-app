@@ -115,6 +115,7 @@ from .migrations import (
 )
 from .mobiphysio_v2_service import mobiphysio_v2_backend_service
 from .rehab246_service import rehab246_backend_service
+from .stage1_exercise_service import stage1_exercise_backend_service
 from .security import hash_password, verify_password, needs_rehash
 
 def _load_backend_dotenv() -> None:
@@ -3840,6 +3841,45 @@ async def predict_mobiphysio_v2_sequence(request: Request):
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         ) from exc
+
+
+# ==============================================================================
+# SECTION: STAGE 1 EXERCISE RECOGNITION ENDPOINTS (8 HARMONIZED EXERCISES)
+# ==============================================================================
+
+
+@app.get("/api/v1/ai/stage1/manifest")
+def get_stage1_exercise_manifest():
+    """Returns Stage 1 Exercise Recognition (Stage1_GRU) deployment manifest and metrics."""
+    return stage1_exercise_backend_service.get_manifest()
+
+
+@app.post("/api/v1/ai/stage1/predict")
+async def predict_stage1_exercise_sequence(request: Request):
+    """
+    Runs Stage 1 8-class exercise recognition (`Stage1_GRU`) on a COCO-17 pose
+    sequence `(T, 17, 3)`, `(T, 17, 4)`, or `(T, 68)` with confidence gating (>= 0.75).
+    """
+    payload = await request.json()
+    pose_sequence = payload.get("pose_sequence")
+    if pose_sequence is None:
+        pose_sequence = payload.get("pose_seq")
+    valid_mask = payload.get("valid_mask")
+    confidence_threshold = payload.get("confidence_threshold")
+    expected_app_exercise_id = payload.get("expected_app_exercise_id")
+    try:
+        return stage1_exercise_backend_service.predict(
+            pose_sequence=pose_sequence,
+            valid_mask=valid_mask,
+            confidence_threshold=confidence_threshold,
+            expected_app_exercise_id=expected_app_exercise_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
 
 
 

@@ -49,6 +49,11 @@ export const urStrings: LocalizationStrings = {
     viewAll: 'سب دیکھیں',
     progressSessionsLabel: 'مکمل سیشنز',
     progressAvgFormLabel: 'اوسط معیار',
+    autoDetectCardTitle: 'اے آئی آٹو ورزش شناخت',
+    autoDetectCardSub:
+      'کیمرے کے سامنے ورزش شروع کریں — اسٹیج 1 اے آئی ورزش پہچان کر فزیو تھراپسٹ سے کھلی ہوئی ورزش کا اسٹیج 2 خودکار طور پر شروع کرے گا۔',
+    autoDetectCardBadge: 'اسٹیج 1 اے آئی • 8 ورزشیں',
+    autoDetectCta: 'ورزش اسکین کریں',
     progressTotalRepsLabel: 'کل تکرار',
     progressUnlockedLabel: 'کھلی ورزشیں',
     recentSessionsTitle: 'حالیہ سیشنز کی تفصیل',
@@ -126,6 +131,13 @@ export const urStrings: LocalizationStrings = {
     mobiphysioV2Correct: 'درست انداز',
     mobiphysioV2Incorrect: 'غلط انداز — اصلاح درکار',
     mobiphysioV2BufferingPrefix: 'موبی فزیو حرکت کا تجزیہ جاری',
+    stage1Label: 'اسٹیج 1 اے آئی',
+    stage1BufferingPrefix: 'ورزش کی شناخت جاری',
+    stage1Scanning: 'ورزش کی تصدیق جاری…',
+    stage1VerifiedPrefix: 'تصدیق شدہ',
+    stage1MismatchPrefix: 'مختلف ورزش کی شناخت ہوئی',
+    stage1MismatchInstruction: 'براہ کرم تفویض شدہ ورزش کریں',
+    stage1PausedStage2Note: 'تفویض شدہ ورزش شروع ہونے تک اسٹیج 2 اسکورنگ روک دی گئی ہے',
     physioGuideButton: 'فزیو گائیڈ',
     physioGuideTitle: 'فزیو تھراپسٹ ورزش کی ہدایات',
     eaaqPrimaryLabel: 'بنیادی (PF)',
@@ -204,7 +216,26 @@ export const urStrings: LocalizationStrings = {
     saveButton: 'محفوظ کریں',
     signOutButton: 'سائن آؤٹ کریں',
   },
-  bilateral: {
+  autoDetect: {
+    screenTitle: 'اے آئی آٹو ورزش شناخت',
+    subtitle: 'کیمرے کے سامنے 3 سے 5 سیکنڈ تک ورزش کریں',
+    bufferingHint: 'پوز فریمز جمع ہو رہے ہیں',
+    scanningHint: 'حرکت کی شناخت جاری ہے…',
+    unlockedBadge: 'کیئر پلان میں کھلی ہوئی',
+    lockedBadge: 'مقفل — تفویض شدہ نہیں',
+    unlockedHint:
+      'یہ ورزش آپ کے فزیو تھراپسٹ کے پلان میں شامل ہے۔ اسٹیج 2 ٹریکنگ شروع کرنے کے لیے نیچے بٹن دبائیں۔',
+    lockedHint:
+      'یہ ورزش آپ کے فزیو تھراپسٹ نے تفویض نہیں کی۔ شروع کرنے کے لیے اپنے تھراپسٹ سے رابطہ کریں۔',
+    startDetectedButton: 'اسٹیج 2 ٹریکنگ شروع کریں',
+    scanAgainButton: 'دوسری ورزش اسکین کریں',
+    backToPlanButton: 'کیئر پلان پر واپس جائیں',
+    switchCameraButton: 'کیمرہ بدلیں',
+    backButton: 'واپس',
+    confidenceLabel: 'اعتماد',
+    supportedNote: '8 ری ہیب آئی کیو ورزشوں کی حمایت (5 موبی فزیو + 3 ری ہیب 24-6)',
+  },
+bilateral: {
     leftOption: 'بایاں (LEFT)',
     rightOption: 'دایاں (RIGHT)',
     bothOption: 'دونوں (BOTH)',
@@ -249,5 +280,6 @@ export const urStrings: LocalizationStrings = {
     reportRightForm: 'دائیں طرف کا فارم اسکور',
     reportCompletedSets: 'مکمل شدہ سیٹس',
     reportCompletionPct: 'مجموعی تکمیل',
+
   },
 };

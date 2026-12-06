@@ -15,6 +15,7 @@ import { ExerciseWithAssignment } from '../../types';
 export interface PatientDashboardScreenProps {
   onNavigateToLibrary: () => void;
   onStartAssignedExercise: (exercise: ExerciseWithAssignment) => void;
+  onOpenAutoDetect?: () => void;
   onNavigateToCoach: () => void;
   onNavigateToProfile: () => void;
   onSelectSessionSummary: (sessionIndex: number) => void;
@@ -24,6 +25,7 @@ export interface PatientDashboardScreenProps {
 export const PatientDashboardScreen: React.FC<PatientDashboardScreenProps> = ({
   onNavigateToLibrary,
   onStartAssignedExercise,
+  onOpenAutoDetect,
   onNavigateToCoach,
   onNavigateToProfile,
   onSelectSessionSummary,
@@ -283,6 +285,48 @@ export const PatientDashboardScreen: React.FC<PatientDashboardScreenProps> = ({
               </View>
             </TouchableOpacity>
           )}
+
+          {/* ================================================================= */}
+          {/* 2B. STAGE 1 AI AUTO-DETECT EXERCISE BANNER                         */}
+          {/* ================================================================= */}
+          {onOpenAutoDetect ? (
+            <TouchableOpacity
+              testID="dashboard-auto-detect-btn"
+              activeOpacity={0.9}
+              accessibilityRole="button"
+              accessibilityLabel={strings.dashboard.autoDetectCardTitle}
+              style={[
+                styles.autoDetectBanner,
+                isRTL ? styles.rowReverse : styles.rowNormal,
+              ]}
+              onPress={onOpenAutoDetect}>
+              <View style={styles.autoDetectIconCircle}>
+                <Text style={styles.autoDetectIconText}>🎯</Text>
+              </View>
+              <View
+                style={[
+                  styles.autoDetectTextCol,
+                  isRTL ? styles.alignRight : styles.alignLeft,
+                ]}>
+                <Text style={styles.autoDetectBadge}>
+                  {strings.dashboard.autoDetectCardBadge}
+                </Text>
+                <Text style={[styles.autoDetectTitle, isUr && styles.textRight]}>
+                  {strings.dashboard.autoDetectCardTitle}
+                </Text>
+                <Text
+                  style={[styles.autoDetectSub, isUr && styles.textRight]}
+                  numberOfLines={2}>
+                  {strings.dashboard.autoDetectCardSub}
+                </Text>
+              </View>
+              <View style={styles.autoDetectCtaPill}>
+                <Text style={styles.autoDetectCtaText}>
+                  {strings.dashboard.autoDetectCta}
+                </Text>
+              </View>
+            </TouchableOpacity>
+          ) : null}
 
           {/* ================================================================= */}
           {/* 3. THREE COMPACT PASTEL FEATURE CARDS (Reference 1 Middle Row)     */}
@@ -785,6 +829,59 @@ const styles = StyleSheet.create({
     height: '100%',
     backgroundColor: '#9DC0AE',
     borderRadius: 3,
+  },
+  autoDetectBanner: {
+    backgroundColor: '#EDF6F2',
+    borderRadius: 18,
+    padding: 14,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#C5E1D4',
+    alignItems: 'center',
+    gap: 10,
+  },
+  autoDetectIconCircle: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: '#D6EFE3',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  autoDetectIconText: {
+    fontSize: 20,
+  },
+  autoDetectTextCol: {
+    flex: 1,
+  },
+  autoDetectBadge: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: RehabIQTheme.colors.primary,
+    letterSpacing: 0.6,
+    marginBottom: 2,
+  },
+  autoDetectTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: RehabIQTheme.colors.textPrimary,
+  },
+  autoDetectSub: {
+    fontSize: 11,
+    color: RehabIQTheme.colors.textSecondary,
+    lineHeight: 15,
+    marginTop: 2,
+  },
+  autoDetectCtaPill: {
+    backgroundColor: RehabIQTheme.colors.primaryPanel,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  autoDetectCtaText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
   },
   featureCardsRow: {
     gap: 10,
