@@ -12,6 +12,7 @@ import { SUPPORTED_EXERCISES } from '../constants/exercises';
 import { getStrings, isRTL as checkIsRTL, LocalizationStrings } from '../localization';
 import { ApiError, apiClient } from '../services/api/apiClient';
 import { authService } from '../services/authentication/authService';
+import { notificationService } from '../services/notifications/notificationService';
 import { temporalModelService } from '../services/inference/temporalModelService';
 import { exerciseProtocolService } from '../services/protocols/protocolService';
 import {
@@ -24,6 +25,7 @@ import {
 } from '../services/sharing/sharingService';
 import { azureSpeechService } from '../services/speech/azureSpeechService';
 import {
+  AppNotification,
   ExerciseSessionRecord,
   ExerciseWithAssignment,
   PatientProfile,
@@ -78,6 +80,8 @@ export interface AppContextValue {
   exercises: ExerciseWithAssignment[];
   sessions: ExerciseSessionRecord[];
   recommendations: TherapistRecommendation[];
+  notifications: AppNotification[];
+  unreadNotificationCount: number;
   poseSource: PoseSourceType;
   selectedTemporalModel: TemporalModelName;
   voiceGuidanceEnabled: boolean;
@@ -89,6 +93,22 @@ export interface AppContextValue {
   setVoiceGuidanceEnabled: (enabled: boolean) => void;
   refreshPatientData: () => Promise<void>;
   refreshAssignments: () => Promise<ExerciseWithAssignment[]>;
+  refreshNotifications: () => Promise<void>;
+  markNotificationRead: (notificationId: string) => Promise<void>;
+  markAllNotificationsRead: () => Promise<void>;
+  updatePatientProfile: (updates: {
+    full_name?: string;
+    phone_number?: string;
+    emergency_contact?: string;
+    rehabilitation_goals?: string;
+  }) => Promise<PatientProfile>;
+  updatePatientCredentials: (payload: {
+    current_password: string;
+    new_email?: string;
+    new_password?: string;
+    confirm_password?: string;
+  }) => Promise<{ updated_fields: string[]; patient: PatientProfile }>;
+  revokeSharingChoice: (sessionId: string) => Promise<void>;
   recordCompletedSession: (
     session: ExerciseSessionRecord,
   ) => Promise<ExerciseSessionRecord>;
@@ -97,6 +117,8 @@ export interface AppContextValue {
     mode: SharingMode;
     consentGiven: boolean;
     localVideoUri?: string | null;
+    onProgress?: (stage: 'uploading_video' | 'saving_preference' | 'completed') => void;
+    onUploadProgress?: (percent: number) => void;
   }) => Promise<ShareSubmissionResult>;
 }
 
@@ -145,6 +167,7 @@ export const AppProvider: React.FC<{
   const [recommendations, setRecommendations] = useState<
     TherapistRecommendation[]
   >([]);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [poseSource, setPoseSource] = useState<PoseSourceType>('MediaPipe');
   const [selectedTemporalModel, setSelectedTemporalModelState] =
     useState<TemporalModelName>('LSTM');
@@ -244,10 +267,11 @@ export const AppProvider: React.FC<{
     }
     setBackendError(null);
     try {
-      const [assignmentsData, sessionsData, recsData] = await Promise.all([
+      const [assignmentsData, sessionsData, recsData, notifsData] = await Promise.all([
         sessionService.fetchPatientAssignments(),
         sessionService.fetchPatientSessions(),
         sessionService.fetchApprovedRecommendations(),
+        notificationService.fetchPatientNotifications(),
       ]);
       if (!isMountedRef.current) {
         return;
@@ -256,6 +280,7 @@ export const AppProvider: React.FC<{
       setExercises(resolveExercisesWithAssignments(assignmentsData));
       setSessions(sessionsData);
       setRecommendations(recsData);
+      setNotifications(notifsData);
       setBackendConnected(true);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -275,20 +300,36 @@ export const AppProvider: React.FC<{
     }
   }, [handleSessionExpired, setExercises]);
 
-  // Refresh therapist assignments automatically whenever patient returns to foreground
+  // Refresh therapist assignments & notifications automatically on foreground resume
+  // and periodically while authenticated so plan changes sync immediately.
   useEffect(() => {
-    if (!patient || !AppState || typeof AppState.addEventListener !== 'function') {
+    if (!patient) {
       return;
     }
-    const sub = AppState.addEventListener(
-      'change',
-      (nextState: AppStateStatus) => {
-        if (nextState === 'active') {
-          void refreshAssignments();
+    const syncLive = () => {
+      void refreshAssignments();
+      void notificationService.fetchPatientNotifications().then(rows => {
+        if (isMountedRef.current) {
+          setNotifications(rows);
         }
-      },
-    );
+      });
+    };
+    const intervalId =
+      typeof process?.env?.JEST_WORKER_ID === 'undefined'
+        ? setInterval(syncLive, 20000)
+        : null;
+    const sub =
+      AppState && typeof AppState.addEventListener === 'function'
+        ? AppState.addEventListener('change', (nextState: AppStateStatus) => {
+            if (nextState === 'active') {
+              syncLive();
+            }
+          })
+        : null;
     return () => {
+      if (intervalId) {
+        clearInterval(intervalId);
+      }
       if (sub && typeof sub.remove === 'function') {
         sub.remove();
       }
@@ -430,12 +471,50 @@ export const AppProvider: React.FC<{
     [handleSessionExpired],
   );
 
+  const updatePatientProfile = useCallback(
+    async (updates: {
+      full_name?: string;
+      phone_number?: string;
+      emergency_contact?: string;
+      rehabilitation_goals?: string;
+    }): Promise<PatientProfile> => {
+      const updated = await authService.updatePatientProfile(updates);
+      if (isMountedRef.current) {
+        setPatient(updated);
+      }
+      return updated;
+    },
+    [],
+  );
+
+  const revokeSharingChoice = useCallback(async (sessionId: string) => {
+    await sharingService.revokeSessionSharing(sessionId);
+    setSessions(prev =>
+      prev.map(s =>
+        s.session_id === sessionId
+          ? {
+              ...s,
+              share_preference: s.share_preference
+                ? {
+                    ...s.share_preference,
+                    consent_given: false,
+                    video_uri: null,
+                  }
+                : undefined,
+            }
+          : s,
+      ),
+    );
+  }, []);
+
   const submitSharingChoice = useCallback(
     async (params: {
       session: ExerciseSessionRecord;
       mode: SharingMode;
       consentGiven: boolean;
       localVideoUri?: string | null;
+      onProgress?: (stage: 'uploading_video' | 'saving_preference' | 'completed') => void;
+      onUploadProgress?: (percent: number) => void;
     }): Promise<ShareSubmissionResult> => {
       const result = await sharingService.submitSessionSharingChoice(params);
       setSessions(prev =>
@@ -454,6 +533,49 @@ export const AppProvider: React.FC<{
     [],
   );
 
+  const refreshNotifications = useCallback(async () => {
+    if (!apiClient.getAccessToken()) return;
+    const rows = await notificationService.fetchPatientNotifications();
+    if (isMountedRef.current) {
+      setNotifications(rows);
+    }
+  }, []);
+
+  const markNotificationRead = useCallback(async (notificationId: string) => {
+    setNotifications(prev =>
+      prev.map(n =>
+        n.notification_id === notificationId ? { ...n, is_read: true } : n,
+      ),
+    );
+    await notificationService.markAsRead(notificationId);
+  }, []);
+
+  const markAllNotificationsRead = useCallback(async () => {
+    setNotifications(prev => prev.map(n => ({ ...n, is_read: true })));
+    await notificationService.markAllAsRead();
+  }, []);
+
+  const updatePatientCredentials = useCallback(
+    async (payload: {
+      current_password: string;
+      new_email?: string;
+      new_password?: string;
+      confirm_password?: string;
+    }) => {
+      const res = await authService.updatePatientCredentials(payload);
+      if (isMountedRef.current) {
+        setPatient(res.patient);
+      }
+      return { updated_fields: res.updated_fields, patient: res.patient };
+    },
+    [],
+  );
+
+  const unreadNotificationCount = useMemo(
+    () => notifications.filter(n => !n.is_read).length,
+    [notifications],
+  );
+
   const value = useMemo<AppContextValue>(
     () => ({
       patient,
@@ -469,6 +591,8 @@ export const AppProvider: React.FC<{
       exercises,
       sessions,
       recommendations,
+      notifications,
+      unreadNotificationCount,
       poseSource,
       selectedTemporalModel,
       voiceGuidanceEnabled,
@@ -480,8 +604,14 @@ export const AppProvider: React.FC<{
       setVoiceGuidanceEnabled,
       refreshPatientData,
       refreshAssignments,
+      refreshNotifications,
+      markNotificationRead,
+      markAllNotificationsRead,
+      updatePatientProfile,
+      updatePatientCredentials,
       recordCompletedSession,
       submitSharingChoice,
+      revokeSharingChoice,
     }),
     [
       patient,
@@ -494,6 +624,8 @@ export const AppProvider: React.FC<{
       exercises,
       sessions,
       recommendations,
+      notifications,
+      unreadNotificationCount,
       poseSource,
       selectedTemporalModel,
       voiceGuidanceEnabled,
@@ -504,8 +636,14 @@ export const AppProvider: React.FC<{
       setVoiceGuidanceEnabled,
       refreshPatientData,
       refreshAssignments,
+      refreshNotifications,
+      markNotificationRead,
+      markAllNotificationsRead,
+      updatePatientProfile,
+      updatePatientCredentials,
       recordCompletedSession,
       submitSharingChoice,
+      revokeSharingChoice,
     ],
   );
 

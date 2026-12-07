@@ -18,6 +18,7 @@ export interface ShareSubmissionInput {
   localVideoUri?: string | null;
   poseEvidenceUri?: string | null;
   onProgress?: (stage: ShareProgressStage) => void;
+  onUploadProgress?: (percent: number) => void;
 }
 
 export interface ShareSubmissionResult {
@@ -99,17 +100,26 @@ export function buildConsentControlledSharePayload(
   };
 }
 
+const CHUNK_UPLOAD_THRESHOLD_BYTES = 5 * 1024 * 1024; // 5 MB
+const DEFAULT_CHUNK_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB per chunk
+
 export class SharingService {
   /**
    * Uploads a local recorded video file to the backend session storage endpoint
-   * and returns the server-verified storage URI. Throws a clear error if upload fails.
+   * and returns the server-verified storage URI. Uses resumable 5 MB chunked
+   * uploads with per-chunk retry for recordings > 5 MB (resolving the 50 MB limit
+   * while preserving video quality).
    */
   public async uploadSessionVideo(
     sessionId: string,
     localVideoUri: string,
+    onUploadProgress?: (percent: number) => void,
   ): Promise<string> {
     const token = apiClient.getAccessToken();
     const baseUrl = apiClient.getBaseUrl();
+    const authHeaders: Record<string, string> = token
+      ? { Authorization: `Bearer ${token}` }
+      : {};
 
     const fileResp = await fetch(localVideoUri);
     if (!fileResp.ok) {
@@ -124,23 +134,118 @@ export class SharingService {
       );
     }
 
-    const uploadResp = await fetch(
-      `${baseUrl}/sessions/${sessionId}/video`,
-      {
+    onUploadProgress?.(5);
+
+    // Use chunked upload for files > 5 MB (supports large recordings well past 50 MB reliably)
+    if (videoBlob.size > CHUNK_UPLOAD_THRESHOLD_BYTES && typeof videoBlob.slice === 'function') {
+      const initResp = await fetch(
+        `${baseUrl}/sessions/${sessionId}/video/chunks/init`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...authHeaders,
+          },
+        },
+      );
+      if (!initResp.ok) {
+        throw new Error(`Could not initialize chunked video upload (HTTP ${initResp.status}).`);
+      }
+      const initData = (await initResp.json()) as {
+        upload_id: string;
+        chunk_size_bytes?: number;
+      };
+      const chunkSize = initData.chunk_size_bytes || DEFAULT_CHUNK_SIZE_BYTES;
+      const totalChunks = Math.ceil(videoBlob.size / chunkSize);
+
+      for (let idx = 0; idx < totalChunks; idx++) {
+        const start = idx * chunkSize;
+        const end = Math.min(videoBlob.size, start + chunkSize);
+        const chunkBlob = videoBlob.slice(start, end, 'application/octet-stream');
+
+        let lastErr: Error | null = null;
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          try {
+            const chunkResp = await fetch(
+              `${baseUrl}/sessions/${sessionId}/video/chunks/${initData.upload_id}/${idx}`,
+              {
+                method: 'PUT',
+                headers: {
+                  'Content-Type': 'application/octet-stream',
+                  ...authHeaders,
+                },
+                body: chunkBlob,
+              },
+            );
+            if (!chunkResp.ok) {
+              throw new Error(`Chunk ${idx + 1}/${totalChunks} failed (HTTP ${chunkResp.status}).`);
+            }
+            lastErr = null;
+            break;
+          } catch (err) {
+            lastErr = err instanceof Error ? err : new Error(String(err));
+            if (attempt < 3) {
+              await new Promise(resolve => setTimeout(resolve, 400 * attempt));
+            }
+          }
+        }
+        if (lastErr) {
+          throw lastErr;
+        }
+        onUploadProgress?.(Math.min(95, Math.round(((idx + 1) / totalChunks) * 90) + 5));
+      }
+
+      const completeResp = await fetch(
+        `${baseUrl}/sessions/${sessionId}/video/chunks/${initData.upload_id}/complete`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...authHeaders,
+          },
+          body: JSON.stringify({ total_chunks: totalChunks }),
+        },
+      );
+      if (!completeResp.ok) {
+        let detail = `Failed to finalize video upload (HTTP ${completeResp.status}).`;
+        try {
+          const errJson = (await completeResp.json()) as { detail?: string };
+          if (errJson.detail) detail = errJson.detail;
+        } catch {
+          // ignore
+        }
+        throw new Error(detail);
+      }
+      const completeData = (await completeResp.json()) as { video_uri: string };
+      if (!completeData.video_uri) {
+        throw new Error('Backend did not return a stored video URI after chunk assembly.');
+      }
+      onUploadProgress?.(100);
+      return completeData.video_uri;
+    }
+
+    // Direct streaming upload for smaller videos (<= 5 MB) with 1 retry
+    let uploadResp: Response | null = null;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      uploadResp = await fetch(`${baseUrl}/sessions/${sessionId}/video`, {
         method: 'POST',
         headers: {
           'Content-Type': 'video/mp4',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...authHeaders,
         },
         body: videoBlob,
-      },
-    );
+      });
+      if (uploadResp.ok || attempt === 2) {
+        break;
+      }
+      await new Promise(resolve => setTimeout(resolve, 400));
+    }
 
-    if (!uploadResp.ok) {
-      let detail = `Video upload failed (HTTP ${uploadResp.status}).`;
+    if (!uploadResp || !uploadResp.ok) {
+      let detail = `Video upload failed (HTTP ${uploadResp?.status ?? 0}).`;
       try {
-        const errJson = (await uploadResp.json()) as { detail?: string };
-        if (errJson.detail) detail = errJson.detail;
+        const errJson = (await uploadResp?.json()) as { detail?: string };
+        if (errJson?.detail) detail = errJson.detail;
       } catch {
         // ignore JSON parse errors
       }
@@ -151,6 +256,7 @@ export class SharingService {
     if (!data.video_uri) {
       throw new Error('Backend did not return a stored video URI after upload.');
     }
+    onUploadProgress?.(100);
     return data.video_uri;
   }
 
@@ -171,6 +277,7 @@ export class SharingService {
       resolvedVideoUri = await this.uploadSessionVideo(
         input.session.session_id,
         resolvedVideoUri,
+        input.onUploadProgress,
       );
     }
 
@@ -196,6 +303,15 @@ export class SharingService {
         response.share_preference.mode === 'video' &&
         response.share_preference.video_uri !== null,
     };
+  }
+
+  public async revokeSessionSharing(sessionId: string): Promise<void> {
+    await apiClient.request<{ session_id: string; consent_given: boolean; status: string }>(
+      `/sessions/${sessionId}/share`,
+      {
+        method: 'DELETE',
+      },
+    );
   }
 }
 

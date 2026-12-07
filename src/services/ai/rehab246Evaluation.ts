@@ -173,6 +173,10 @@ export interface Rehab246RepTracker {
   trackingGraceLimit: number;
   trackingQuality: string;
   activeLockedSide: 'left' | 'right' | 'bilateral' | null;
+  /** Current interior bent-knee angle (hip–knee–ankle) for Forward Lunge (180° straight -> ~90° bent). */
+  selectedKneeAngleDeg?: number;
+  /** Minimum interior bent-knee angle reached during the active repetition cycle. */
+  minKneeAngleDeg?: number;
   /** Sustained-frame counts per violation code to prevent single-frame jitter poisoning. */
   violationStreakByCode: Record<string, number>;
   /** Last completed attempt's terminal decision & diagnostics (persisted until next attempt starts/completes). */
@@ -182,6 +186,7 @@ export interface Rehab246RepTracker {
   lastRejectionCode: string;
   lastRejectionReason: string;
   lastPeakAngleDeg: number;
+  lastMinKneeAngleDeg?: number;
   lastTargetReached: boolean;
   lastReturnDetected: boolean;
   lastCycleCompleted: boolean;
@@ -207,6 +212,8 @@ export function createInitialRehab246RepTracker(
     trackingGraceLimit,
     trackingQuality: 'READY',
     activeLockedSide: null,
+    selectedKneeAngleDeg: 180,
+    minKneeAngleDeg: 180,
     violationStreakByCode: {},
     lastDecision: 'PENDING',
     lastDecisionAttemptId: null,
@@ -214,6 +221,7 @@ export function createInitialRehab246RepTracker(
     lastRejectionCode: 'NONE',
     lastRejectionReason: 'NONE',
     lastPeakAngleDeg: 0,
+    lastMinKneeAngleDeg: 180,
     lastTargetReached: false,
     lastReturnDetected: false,
     lastCycleCompleted: false,
@@ -1042,17 +1050,30 @@ export function computeRehab246AngleOverlayGeometry(params: {
     rHip && rKnee && rAnkle ? angle3PointsDeg(rHip, rKnee, rAnkle) : 180;
 
   let activeSide: 'left' | 'right' = 'left';
-  if (!leftReady) {
-    activeSide = 'right';
-  } else if (!rightReady) {
-    activeSide = 'left';
-  } else if (exerciseId === 9) {
-    // Forward Lunge: prefer front leg from analyzer/ruleEngine, or leg with deeper flexion
-    if (preferredSide === 'right' || preferredSide === 'left') {
-      activeSide = preferredSide;
+  if (exerciseId === 9) {
+    // Forward Lunge: strictly lock onto preferredSide when prescribed so the overlay
+    // NEVER switches to the opposite leg mid-repetition if a landmark briefly drops out.
+    if (preferredSide === 'left') {
+      if (!leftReady) {
+        return null;
+      }
+      activeSide = 'left';
+    } else if (preferredSide === 'right') {
+      if (!rightReady) {
+        return null;
+      }
+      activeSide = 'right';
+    } else if (!leftReady) {
+      activeSide = 'right';
+    } else if (!rightReady) {
+      activeSide = 'left';
     } else {
       activeSide = rightKneeInteriorDeg < leftKneeInteriorDeg - 4 ? 'right' : 'left';
     }
+  } else if (!leftReady) {
+    activeSide = 'right';
+  } else if (!rightReady) {
+    activeSide = 'left';
   } else {
     // Squat (bilateral): anchor arc on the side with higher average joint confidence
     const leftConf =

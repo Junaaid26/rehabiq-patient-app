@@ -153,17 +153,43 @@ export function buildStartAnnouncement(
   };
 }
 
+/**
+ * Resolves per-side target repetitions for an exercise prescription.
+ * For Forward Lunge (#9) when BOTH legs are prescribed (SEQUENTIAL_BILATERAL),
+ * prescribed repetitions are divided equally between LEFT and RIGHT legs
+ * (e.g. 10 prescribed -> 5 LEFT completed first, then 5 RIGHT).
+ */
+export function resolveTargetRepsPerSide(params: {
+  exerciseId: number;
+  prescribedReps: number;
+  mode: BilateralWorkflowMode;
+}): number {
+  const safePrescribed = Math.max(1, Math.round(params.prescribedReps));
+  if (params.exerciseId === 9 && params.mode === 'SEQUENTIAL_BILATERAL') {
+    return Math.max(1, Math.floor(safePrescribed / 2));
+  }
+  return safePrescribed;
+}
+
 export function createInitialBilateralWorkflowState(params: {
   exerciseId: number;
   prescribedLaterality?: PrescribedLaterality | null;
   selectedOption: 'left' | 'right' | 'both' | 'bilateral' | null;
   totalSets: number;
-  targetRepsPerSide: number;
+  targetRepsPerSide?: number;
+  prescribedReps?: number;
 }): BilateralWorkflowState {
   const mode = resolveBilateralWorkflowMode(params);
   const limbCategory = getExerciseLimbCategory(params.exerciseId);
   const safeSets = Math.max(1, Math.round(params.totalSets));
-  const safeReps = Math.max(1, Math.round(params.targetRepsPerSide));
+  const safeReps =
+    typeof params.prescribedReps === 'number'
+      ? resolveTargetRepsPerSide({
+          exerciseId: params.exerciseId,
+          prescribedReps: params.prescribedReps,
+          mode,
+        })
+      : Math.max(1, Math.round(params.targetRepsPerSide ?? 12));
 
   let activeSide: AnatomicalSide = 'bilateral';
   let phase: BilateralWorkflowPhase = 'ACTIVE_BILATERAL';

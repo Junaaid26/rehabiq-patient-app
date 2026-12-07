@@ -319,6 +319,50 @@ export class AuthenticationService {
     });
   }
 
+  public async updatePatientProfile(updates: {
+    full_name?: string;
+    phone_number?: string;
+    emergency_contact?: string;
+    rehabilitation_goals?: string;
+    preferred_language?: SupportedLanguage;
+  }): Promise<PatientProfile> {
+    const updated = await apiClient.request<PatientProfile>('/patients/me', {
+      method: 'PATCH',
+      body: JSON.stringify(updates),
+    });
+    const token = apiClient.getAccessToken();
+    if (token) {
+      await this.persistSession(token, updated);
+    }
+    return updated;
+  }
+
+  public async updatePatientCredentials(payload: {
+    current_password: string;
+    new_email?: string;
+    new_password?: string;
+    confirm_password?: string;
+  }): Promise<{
+    access_token: string;
+    patient: PatientProfile;
+    updated_fields: string[];
+  }> {
+    const res = await apiClient.request<{
+      access_token: string;
+      token_type: string;
+      updated_fields: string[];
+      patient: PatientProfile;
+    }>('/patients/me/credentials', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+    if (res.access_token) {
+      apiClient.setAccessToken(res.access_token);
+      await this.persistSession(res.access_token, res.patient);
+    }
+    return res;
+  }
+
   public logout(): void {
     apiClient.setAccessToken(null);
     void this.clearPersistedSession();

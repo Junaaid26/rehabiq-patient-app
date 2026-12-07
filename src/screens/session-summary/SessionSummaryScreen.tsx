@@ -39,8 +39,14 @@ export const SessionSummaryScreen: React.FC<SessionSummaryScreenProps> = ({
   onDone,
 }) => {
   const scrollRef = useRef<ScrollView | null>(null);
-  const { patient, strings, language, submitSharingChoice, isRTL } =
-    useAppContext();
+  const {
+    patient,
+    strings,
+    language,
+    submitSharingChoice,
+    revokeSharingChoice,
+    isRTL,
+  } = useAppContext();
 
   useEffect(() => {
     if (typeof scrollOffsetY === 'number') {
@@ -61,15 +67,20 @@ export const SessionSummaryScreen: React.FC<SessionSummaryScreenProps> = ({
   const isUr = language === 'ur';
 
   const firstName = isUr
-    ? (patient?.full_name_ur ?? 'عائشہ')
-    : (patient?.full_name.split(' ')[0] ?? 'Ayesha');
+    ? (patient?.full_name_ur ?? patient?.full_name ?? 'مریض')
+    : (patient?.full_name?.split(' ')[0] ?? 'Patient');
 
   const [painScore, setPainScore] = useState<number>(
     session.post_session_pain ?? 2,
   );
+  const hasLocalVideo = Boolean(recordedVideoUri || session.share_preference?.video_uri);
   const [selectedSharingMode, setSelectedSharingMode] =
-    useState<SharingMode>('report-only');
-  const [consentGiven, setConsentGiven] = useState<boolean>(true);
+    useState<SharingMode>(
+      session.share_preference?.mode ?? (hasLocalVideo ? 'video' : 'report-only'),
+    );
+  const [consentGiven, setConsentGiven] = useState<boolean>(
+    session.share_preference ? Boolean(session.share_preference.consent_given) : true,
+  );
   const [shareStatusMessage, setShareStatusMessage] = useState<string | null>(
     null,
   );
@@ -77,6 +88,93 @@ export const SessionSummaryScreen: React.FC<SessionSummaryScreenProps> = ({
     null,
   );
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const autoSharedSessionIdRef = useRef<string | null>(null);
+
+  // Automatically share completed session report and recorded video with the assigned physiotherapist
+  useEffect(() => {
+    if (autoSharedSessionIdRef.current === session.session_id) {
+      return;
+    }
+    const alreadySharedWithVideo =
+      session.share_preference?.consent_given === true &&
+      (session.share_preference.mode === 'video' || !recordedVideoUri);
+    if (alreadySharedWithVideo) {
+      autoSharedSessionIdRef.current = session.session_id;
+      setShareStatusMessage(
+        session.share_preference?.mode === 'video'
+          ? isUr
+            ? 'ویڈیو اور سیشن رپورٹ فزیو تھراپسٹ کے ساتھ شیئر ہو چکی ہے۔'
+            : 'Session report and exercise video shared with your physiotherapist.'
+          : isUr
+            ? 'سیشن رپورٹ فزیو تھراپسٹ کے ساتھ شیئر ہو چکی ہے۔'
+            : 'Session report shared with your physiotherapist.',
+      );
+      return;
+    }
+
+    autoSharedSessionIdRef.current = session.session_id;
+    let cancelled = false;
+    const autoMode: SharingMode = recordedVideoUri ? 'video' : 'report-only';
+    setSelectedSharingMode(autoMode);
+    setConsentGiven(true);
+    setSubmitting(true);
+    setShareErrorMessage(null);
+    setShareStatusMessage(
+      autoMode === 'video'
+        ? isUr
+          ? 'رپورٹ اور ورزش کی ویڈیو خودکار طور پر شیئر ہو رہی ہے...'
+          : 'Automatically sharing report and exercise video...'
+        : isUr
+          ? 'سیشن رپورٹ خودکار طور پر شیئر ہو رہی ہے...'
+          : 'Automatically sharing clinical report with your physiotherapist...',
+    );
+
+    void submitSharingChoice({
+      session,
+      mode: autoMode,
+      consentGiven: true,
+      localVideoUri: recordedVideoUri ?? null,
+      onUploadProgress: pct => {
+        if (!cancelled) {
+          setShareStatusMessage(
+            isUr
+              ? `ورزش کی ویڈیو اپ لوڈ ہو رہی ہے (${pct}%)...`
+              : `Uploading exercise video (${pct}%)...`,
+          );
+        }
+      },
+    })
+      .then(result => {
+        if (cancelled) return;
+        setShareStatusMessage(
+          result.originalVideoUploaded
+            ? isUr
+              ? 'رپورٹ اور ورزش کی ویڈیو فزیو تھراپسٹ کے ساتھ خودکار طور پر شیئر ہو گئی۔'
+              : 'Automatically shared exercise video & report with your physiotherapist.'
+            : isUr
+              ? 'سیشن رپورٹ فزیو تھراپسٹ کے ساتھ خودکار طور پر شیئر ہو گئی۔'
+              : 'Automatically shared clinical report with your physiotherapist.',
+        );
+      })
+      .catch(err => {
+        if (cancelled) return;
+        setShareStatusMessage(null);
+        setShareErrorMessage(
+          err instanceof Error
+            ? err.message
+            : 'Automatic sharing failed. Tap Done to retry.',
+        );
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setSubmitting(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isUr, recordedVideoUri, session, submitSharingChoice]);
 
   const totalRepsDisplay = session.rep_count;
   const avgFormDisplay =
@@ -97,6 +195,32 @@ export const SessionSummaryScreen: React.FC<SessionSummaryScreenProps> = ({
 
   const handleConfirmAndDone = async () => {
     setSubmitting(true);
+    setShareErrorMessage(null);
+
+    if (!consentGiven) {
+      setShareStatusMessage(
+        isUr
+          ? 'سیشن نجی رکھا گیا ہے (فزیو تھراپسٹ کے ساتھ شیئر نہیں کیا گیا)۔'
+          : 'Keeping session private (withheld from physiotherapist)...',
+      );
+      try {
+        if (session.share_preference?.consent_given) {
+          await revokeSharingChoice(session.session_id);
+        }
+        onDone();
+      } catch (err) {
+        setShareStatusMessage(null);
+        setShareErrorMessage(
+          err instanceof Error
+            ? err.message
+            : 'Failed to update privacy setting on backend.',
+        );
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
     setShareStatusMessage(
       selectedSharingMode === 'video'
         ? isUr
@@ -106,21 +230,20 @@ export const SessionSummaryScreen: React.FC<SessionSummaryScreenProps> = ({
           ? 'رپورٹ محفوظ اور شیئر کی جا رہی ہے...'
           : 'Saving and sharing clinical report...',
     );
-    setShareErrorMessage(null);
     try {
       const updatedSession: ExerciseSessionRecord = {
         ...session,
         post_session_pain: painScore,
       };
+      const candidateVideoUri =
+        selectedSharingMode === 'video'
+          ? (recordedVideoUri ?? session.share_preference?.video_uri ?? null)
+          : null;
       const result = await submitSharingChoice({
         session: updatedSession,
         mode: selectedSharingMode,
         consentGiven,
-        localVideoUri:
-          selectedSharingMode === 'video'
-            ? (recordedVideoUri ??
-              `file:///storage/rehabiq/sessions/${session.session_id}.mp4`)
-            : null,
+        localVideoUri: candidateVideoUri,
       });
 
       setShareStatusMessage(
@@ -247,6 +370,27 @@ export const SessionSummaryScreen: React.FC<SessionSummaryScreenProps> = ({
             </View>
           </View>
         </View>
+
+        {/* ================================================================= */}
+        {/* 2C. PHYSIOTHERAPIST CLINICAL FEEDBACK (Synced from Backend)       */}
+        {/* ================================================================= */}
+        {session.therapist_feedback ? (
+          <View style={styles.card} testID="therapist-feedback-card">
+            <Text style={[styles.cardTitle, isUr && styles.textRight]}>
+              {isUr
+                ? 'فزیو تھراپسٹ کا طبی مشورہ'
+                : 'Physiotherapist Review & Feedback'}
+            </Text>
+            <Text
+              style={[
+                styles.noFlagsText,
+                { marginTop: 6, color: RehabIQTheme.colors.textPrimary, fontWeight: '600' },
+                isUr && styles.textRight,
+              ]}>
+              {session.therapist_feedback}
+            </Text>
+          </View>
+        ) : null}
 
         {/* ================================================================= */}
         {/* 2B. BILATERAL PERFORMANCE BREAKDOWN (Single Source of Truth)       */}
@@ -572,12 +716,16 @@ export const SessionSummaryScreen: React.FC<SessionSummaryScreenProps> = ({
           accessibilityLabel="Done"
           style={[
             styles.doneButton,
-            (!consentGiven || submitting) && styles.doneButtonDisabled,
+            submitting && styles.doneButtonDisabled,
           ]}
-          disabled={!consentGiven || submitting}
+          disabled={submitting}
           onPress={() => void handleConfirmAndDone()}>
           <Text style={styles.doneButtonText}>
-            {strings.sessionSummary.doneButton}
+            {consentGiven
+              ? strings.sessionSummary.doneButton
+              : isUr
+                ? 'نجی رکھیں اور مکمل کریں'
+                : 'Keep Private & Done'}
           </Text>
         </TouchableOpacity>
       </ScrollView>

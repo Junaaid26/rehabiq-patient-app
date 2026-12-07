@@ -612,6 +612,16 @@ describe('Therapist-Driven Automatic Laterality & Bilateral Workflow', () => {
       );
     });
 
+    // Wait for AppProvider's asynchronous session restoration and assignment hydration.
+    await act(async () => {
+      for (let i = 0; i < 20 && fetchAssignSpy.mock.calls.length === 0; i++) {
+        await new Promise<void>(resolve => setTimeout(resolve, 0));
+      }
+      // Allow the resolved assignment data to reach AppContext and rerender Dashboard.
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+    });
+    expect(fetchAssignSpy).toHaveBeenCalled();
+
     // Navigate from Dashboard -> Quick Start (+) -> CameraSetup -> LiveTracking while laterality is null
     const quickStartBtn = navTree.root.find(
       n =>

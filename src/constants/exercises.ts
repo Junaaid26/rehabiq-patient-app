@@ -1,10 +1,6 @@
 import { ExerciseDefinition } from '../types';
 
 /**
- * Fixed library of 12 exercises from Section 7.1 (Table 7.1, page 8) of the RehabIQ FYP Proposal.
- * Do not add or remove exercises from this list.
- */
-/**
  * Fixed 8-exercise supported clinical library for the RehabIQ patient app:
  * 1. Shoulder Abduction (MobiPhysio E01)
  * 2. Shoulder External Rotation (MobiPhysio E03)

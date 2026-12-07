@@ -24,6 +24,38 @@ class PatientOutSchema(BaseModel):
     full_name_ur: Optional[str] = None
     email: str
     preferred_language: Literal["en", "ur"]
+    age: Optional[int] = None
+    gender: Optional[str] = None
+    condition: Optional[str] = None
+    phone_number: Optional[str] = None
+    medical_notes: Optional[str] = None
+    emergency_contact: Optional[str] = None
+    rehabilitation_goals: Optional[str] = None
+    created_at: Optional[str] = None
+
+
+class UpdateTherapistProfileInSchema(BaseModel):
+    full_name: Optional[str] = Field(None, min_length=2, max_length=120)
+    organization: Optional[str] = Field(None, min_length=2, max_length=200)
+
+
+class UpdatePatientProfileInSchema(BaseModel):
+    full_name: Optional[str] = Field(None, min_length=2, max_length=120)
+    phone_number: Optional[str] = Field(None, max_length=40)
+    emergency_contact: Optional[str] = Field(None, max_length=200)
+    rehabilitation_goals: Optional[str] = Field(None, max_length=2000)
+    preferred_language: Optional[Literal["en", "ur"]] = None
+
+
+class UpdateTherapistPatientInSchema(BaseModel):
+    full_name: Optional[str] = Field(None, min_length=2, max_length=120)
+    age: Optional[int] = Field(None, ge=1, le=120)
+    gender: Optional[str] = Field(None, min_length=1, max_length=40)
+    condition: Optional[str] = Field(None, min_length=2, max_length=200)
+    phone_number: Optional[str] = Field(None, max_length=40)
+    medical_notes: Optional[str] = Field(None, max_length=2000)
+    emergency_contact: Optional[str] = Field(None, max_length=200)
+    rehabilitation_goals: Optional[str] = Field(None, max_length=2000)
 
 
 class LoginResponseSchema(BaseModel):
@@ -463,4 +495,23 @@ class ApproveExerciseProtocolInSchema(BaseModel):
 
 class TherapistSessionFeedbackInSchema(BaseModel):
     feedback_text: str = Field(..., min_length=3, max_length=2000)
+
+
+class NotificationOutSchema(BaseModel):
+    notification_id: str
+    recipient_role: Literal["patient", "therapist"]
+    recipient_id: str
+    category: Literal["assignment", "session", "report", "progress", "recommendation"]
+    title: str
+    message: str
+    related_entity_id: Optional[str] = None
+    is_read: bool
+    created_at: str
+
+
+class PatientCredentialsUpdateInSchema(BaseModel):
+    current_password: str = Field(..., min_length=1)
+    new_email: Optional[str] = None
+    new_password: Optional[str] = None
+    confirm_password: Optional[str] = None
 

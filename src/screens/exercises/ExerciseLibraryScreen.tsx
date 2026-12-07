@@ -93,7 +93,7 @@ export const ExerciseLibraryScreen: React.FC<ExerciseLibraryScreenProps> = ({
         nestedScrollEnabled={true}
         directionalLockEnabled={true}
         keyboardShouldPersistTaps="handled">
-        {/* Editorial Header (Reference 2: "Daily Playlist / 12 Exercises") */}
+        {/* Editorial Header ("Daily Playlist / 8 Exercises") */}
         <View
           style={[
             styles.editorialHeaderRow,

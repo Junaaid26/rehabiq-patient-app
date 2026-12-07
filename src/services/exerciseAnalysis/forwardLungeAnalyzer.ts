@@ -52,8 +52,9 @@ function computeLungeKinematics(
     ? Math.max(0, 180 - calculateJointAngleDeg(rightSh, j.right_hip, j.right_knee))
     : 0;
 
-  // View-invariant front leg detection (REHAB24-6 Ex5 unilateral freedom):
-  // Respects locked workingSide when provided; falls back to visible leg if far leg occluded.
+  // Strict anatomical side lock:
+  // When workingSide ('left' | 'right') is provided (or locked from an in-progress cycle),
+  // strictly evaluate ONLY that leg's hip, knee, and ankle without switching mid-repetition.
   let frontSide: 'left' | 'right' = workingSide ?? (leftLegVisible ? 'left' : 'right');
   if (!workingSide && leftLegVisible && rightLegVisible) {
     if (rightHipFlex > leftHipFlex + 6) {
@@ -67,9 +68,17 @@ function computeLungeKinematics(
 
   const backSide: 'left' | 'right' = frontSide === 'left' ? 'right' : 'left';
   const backLegVisible = backSide === 'left' ? leftLegVisible : rightLegVisible;
-  const frontKneeInteriorDeg = frontSide === 'left' ? leftKneeInt : rightKneeInt;
+  const frontKneeInteriorDeg = calculateJointAngleDeg(
+    j[`${frontSide}_hip`],
+    j[`${frontSide}_knee`],
+    j[`${frontSide}_ankle`],
+  );
   const backKneeInteriorDeg = backLegVisible
-    ? backSide === 'left' ? leftKneeInt : rightKneeInt
+    ? calculateJointAngleDeg(
+        j[`${backSide}_hip`],
+        j[`${backSide}_knee`],
+        j[`${backSide}_ankle`],
+      )
     : frontKneeInteriorDeg;
   const frontKneeFlexionExcursionDeg = Math.max(0, 180 - frontKneeInteriorDeg);
   const frontHipFlexionDeg = frontSide === 'left' ? leftHipFlex : rightHipFlex;
@@ -142,9 +151,17 @@ export function analyzeForwardLungeFrame(
   context: MovementAnalysisContext,
 ): MovementAnalysisResult {
   const { protocol, recentFrames = [], previousResult, workingSide } = context;
-  const lungeWorkingSide = workingSide === 'left' || workingSide === 'right'
-    ? workingSide
-    : undefined;
+  const previousActiveSide =
+    previousResult &&
+    previousResult.isReliable &&
+    previousResult.movementPhase !== 'READY' &&
+    (previousResult.activeSide === 'left' || previousResult.activeSide === 'right')
+      ? previousResult.activeSide
+      : undefined;
+  const lungeWorkingSide: 'left' | 'right' | undefined =
+    workingSide === 'left' || workingSide === 'right'
+      ? workingSide
+      : previousActiveSide;
   const timestampMs = frame?.timestampMs ?? Date.now();
   // In side-profile lunges, the far-side trailing ankle/knee can be naturally occluded behind
   // the front leg. Require the working front leg when locked (or either complete leg when unlocked)
@@ -190,18 +207,16 @@ export function analyzeForwardLungeFrame(
     previousResult,
   );
 
+  const lockedSideForSeries = kin.frontSide;
   const angleSeries = [...recentFrames.slice(-11), frame]
     .filter(
       f =>
-        !f.joints.left_hip?.isMissing &&
-        !f.joints.right_hip?.isMissing &&
-        !f.joints.left_knee?.isMissing &&
-        !f.joints.right_knee?.isMissing &&
-        !f.joints.left_ankle?.isMissing &&
-        !f.joints.right_ankle?.isMissing &&
+        !f.joints[`${lockedSideForSeries}_hip`]?.isMissing &&
+        !f.joints[`${lockedSideForSeries}_knee`]?.isMissing &&
+        !f.joints[`${lockedSideForSeries}_ankle`]?.isMissing &&
         (!f.joints.left_shoulder?.isMissing || !f.joints.right_shoulder?.isMissing),
     )
-    .map(f => computeLungeKinematics(f, lungeWorkingSide).frontKneeFlexionExcursionDeg);
+    .map(f => computeLungeKinematics(f, lockedSideForSeries).frontKneeFlexionExcursionDeg);
   const smoothness = computeMovementSmoothness(angleSeries);
 
   const prevAngle =
@@ -219,6 +234,17 @@ export function analyzeForwardLungeFrame(
   } else {
     movementPhase = 'HOLD';
   }
+
+  const prevMinKneeAngleDeg =
+    movementPhase !== 'READY' &&
+    previousResult?.movementPhase !== 'READY' &&
+    typeof previousResult?.measurements?.min_knee_angle_deg === 'number'
+      ? previousResult.measurements.min_knee_angle_deg
+      : kin.frontKneeInteriorDeg;
+  const minKneeInteriorDeg =
+    movementPhase === 'READY'
+      ? kin.frontKneeInteriorDeg
+      : Math.min(prevMinKneeAngleDeg, kin.frontKneeInteriorDeg);
 
   return {
     exerciseId: protocol.exercise_id,
@@ -285,6 +311,9 @@ export function analyzeForwardLungeFrame(
     })(),
     measurements: {
       front_knee_angle_deg: kin.frontKneeInteriorDeg,
+      selected_knee_angle_deg: kin.frontKneeInteriorDeg,
+      min_knee_angle_deg: minKneeInteriorDeg,
+      knee_flexion_excursion_deg: kin.frontKneeFlexionExcursionDeg,
       back_knee_angle_deg: kin.backKneeInteriorDeg,
       knee_flexion_angle_deg: kin.frontKneeInteriorDeg,
       hip_flexion_angle_deg: kin.frontHipFlexionDeg,
@@ -300,6 +329,8 @@ export function analyzeForwardLungeFrame(
       frontSide: kin.frontSide,
       oppositeHipFlexionDeg: kin.backHipFlexionDeg,
       frontKneeInteriorDeg: kin.frontKneeInteriorDeg,
+      selectedKneeInteriorDeg: kin.frontKneeInteriorDeg,
+      minKneeInteriorDeg,
       backKneeInteriorDeg: kin.backKneeInteriorDeg,
       frontKneeFlexionExcursionDeg: kin.frontKneeFlexionExcursionDeg,
       frontHipFlexionDeg: kin.frontHipFlexionDeg,

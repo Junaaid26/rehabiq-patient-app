@@ -171,7 +171,10 @@ export const LiveExerciseTrackingScreen: React.FC<LiveExerciseTrackingScreenProp
 
   const [currentSet] = useState<number>(1);
   const totalSets = exercise.assignment?.prescribed_sets ?? 3;
-  const targetRepsPerSet = exercise.assignment?.prescribed_reps ?? 12;
+  const targetRepsPerSet =
+    bilateralWorkflow.mode === 'SEQUENTIAL_BILATERAL'
+      ? bilateralWorkflow.targetRepsPerSide
+      : (exercise.assignment?.prescribed_reps ?? 12);
   const targetRangeDeg = activeTargetRangeDeg;
 
   const coachingGuide = useMemo(
@@ -516,10 +519,7 @@ export const LiveExerciseTrackingScreen: React.FC<LiveExerciseTrackingScreenProp
     });
 
     const persisted = await recordCompletedSession(summary);
-    onCompleteSession(
-      persisted,
-      localVideoUri ?? `file:///storage/rehabiq/sessions/${persisted.session_id}.mp4`,
-    );
+    onCompleteSession(persisted, localVideoUri ?? undefined);
   };
 
   const displayExerciseTitle = isUr
@@ -601,6 +601,8 @@ export const LiveExerciseTrackingScreen: React.FC<LiveExerciseTrackingScreenProp
                 try {
                   isRecordingRef.current = true;
                   cameraRef.current.startRecording({
+                    fileType: 'mp4',
+                    videoCodec: 'h265',
                     onRecordingFinished: video => {
                       isRecordingRef.current = false;
                       const uri = video?.path

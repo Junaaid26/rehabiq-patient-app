@@ -45,6 +45,7 @@ from .models import (
     ExerciseAssignmentModel,
     ExerciseModel,
     ExerciseProtocolModel,
+    NotificationModel,
     PatientModel,
     ProtocolAuditLogModel,
     RecommendationDecisionHistoryModel,
@@ -62,7 +63,12 @@ from .schemas import (
     LanguageUpdateSchema,
     LoginRequestSchema,
     LoginResponseSchema,
+    NotificationOutSchema,
+    PatientCredentialsUpdateInSchema,
     PatientOutSchema,
+    UpdatePatientProfileInSchema,
+    UpdateTherapistPatientInSchema,
+    UpdateTherapistProfileInSchema,
     RAGAskInSchema,
     SharePreferenceInSchema,
     TherapistOutSchema,
@@ -287,7 +293,7 @@ async def post_rep_telemetry(request: Request):
     return {"status": "ok"}
 
 
-FIXED_12_EXERCISES_SEED = [
+SUPPORTED_8_EXERCISES_SEED = [
     (
         1,
         "Shoulder Abduction",
@@ -311,18 +317,9 @@ FIXED_12_EXERCISES_SEED = [
         "Shoulder Circumduction",
         "Shoulder and upper body",
         "Frontal",
-        110.0,
+        360.0,
         "Frontal; frame head to waist with both arms unobstructed.",
         "سامنے کا منظر؛ سر سے کمر تک جسم اور دونوں بازو بغیر کسی رکاوٹ کے فریم میں رکھیں۔",
-    ),
-    (
-        4,
-        "Arm Raising",
-        "Shoulder and upper body",
-        "Frontal",
-        120.0,
-        "Frontal; include head, shoulders, elbows and hands.",
-        "سامنے کا منظر؛ سر، کندھے، کہنیاں اور ہاتھ کیمرے میں شامل رکھیں۔",
     ),
     (
         5,
@@ -352,15 +349,6 @@ FIXED_12_EXERCISES_SEED = [
         "سائیڈ یا ترچھا منظر؛ سر، کولہے، گھٹنے اور پاؤں مکمل فریم میں رکھیں۔",
     ),
     (
-        8,
-        "Seated Knee Flexion/Extension",
-        "Hip and lower limb",
-        "Side",
-        170.0,
-        "Side view for project recordings; keep hip, knee and ankle visible.",
-        "سائیڈ کا منظر؛ کولہا، گھٹنا اور ٹخنہ واضح طور پر فریم میں رکھیں۔",
-    ),
-    (
         9,
         "Forward Lunge",
         "Hip and lower limb",
@@ -377,24 +365,6 @@ FIXED_12_EXERCISES_SEED = [
         60.0,
         "Side view; include shoulders, hips and pelvis.",
         "سائیڈ کا منظر؛ کندھے، کولہے اور کمر واضح رکھیں۔",
-    ),
-    (
-        11,
-        "Trunk Lateral Bending",
-        "Back and trunk",
-        "Frontal",
-        35.0,
-        "Frontal; keep shoulders, pelvis and both sides of trunk visible.",
-        "سامنے کا منظر؛ کندھے، کولہے اور دھڑ کے دونوں اطراف واضح رکھیں۔",
-    ),
-    (
-        12,
-        "Trunk Rotation",
-        "Back and trunk",
-        "Frontal or slight oblique",
-        40.0,
-        "Frontal or slight oblique; include shoulders and pelvis.",
-        "سامنے یا ہلکا ترچھا منظر؛ کندھے اور کولہے فریم میں رکھیں۔",
     ),
 ]
 
@@ -427,7 +397,7 @@ CURATED_KNOWLEDGE_BASE_DOCS = [
             "answer_en": f"{name} ({domain}): Recommended camera setup: {cam_en} Default target range: {int(target)}°.",
             "answer_ur": f"{name}: کیمرہ سیٹ اپ: {cam_ur} ہدف زاویہ: {int(target)}°۔",
         }
-        for ex_id, name, domain, _, target, cam_en, cam_ur in FIXED_12_EXERCISES_SEED
+        for ex_id, name, domain, _, target, cam_en, cam_ur in SUPPORTED_8_EXERCISES_SEED
     ],
 ]
 
@@ -466,7 +436,7 @@ def get_db():
 
 def seed_initial_database(db: Session) -> None:
     if db.query(ExerciseModel).count() == 0:
-        for ex_id, name, domain, view, target, _, _ in FIXED_12_EXERCISES_SEED:
+        for ex_id, name, domain, view, target, _, _ in SUPPORTED_8_EXERCISES_SEED:
             db.add(
                 ExerciseModel(
                     exercise_id=ex_id,
@@ -514,8 +484,8 @@ def seed_initial_database(db: Session) -> None:
         db.add(patient)
         db.commit()
 
-        unlocked_ids = {1: 90.0, 6: 45.0, 8: 170.0}
-        for ex_id, _, _, _, default_target, _, _ in FIXED_12_EXERCISES_SEED:
+        unlocked_ids = {1: 90.0, 6: 50.0, 7: 90.0}
+        for ex_id, _, _, _, default_target, _, _ in SUPPORTED_8_EXERCISES_SEED:
             is_unlocked = ex_id in unlocked_ids
             db.add(
                 ExerciseAssignmentModel(
@@ -671,6 +641,36 @@ def get_current_therapist(
     return therapist
 
 
+def _serialize_patient_out(patient: PatientModel) -> PatientOutSchema:
+    therapist_out = (
+        TherapistOutSchema(
+            therapist_id=patient.therapist.therapist_id,
+            full_name=patient.therapist.full_name,
+            organization=patient.therapist.organization,
+            login_email=patient.therapist.login_email,
+        )
+        if patient.therapist
+        else None
+    )
+    return PatientOutSchema(
+        patient_id=patient.patient_id,
+        therapist_id=patient.therapist_id,
+        therapist=therapist_out,
+        full_name=patient.full_name,
+        full_name_ur=patient.full_name_ur,
+        email=patient.email,
+        preferred_language=patient.preferred_language,  # type: ignore[arg-type]
+        age=patient.age,
+        gender=patient.gender,
+        condition=patient.condition,
+        phone_number=patient.phone_number,
+        medical_notes=patient.medical_notes,
+        emergency_contact=patient.emergency_contact,
+        rehabilitation_goals=patient.rehabilitation_goals,
+        created_at=patient.created_at,
+    )
+
+
 @app.post("/api/v1/auth/login", response_model=LoginResponseSchema)
 def login_user(payload: LoginRequestSchema, db: Session = Depends(get_db)):
     email_clean = payload.email.strip().lower()
@@ -701,27 +701,10 @@ def login_user(payload: LoginRequestSchema, db: Session = Depends(get_db)):
         }
         token = jwt.encode(token_payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
-        therapist_out = None
-        if patient.therapist:
-            therapist_out = TherapistOutSchema(
-                therapist_id=patient.therapist.therapist_id,
-                full_name=patient.therapist.full_name,
-                organization=patient.therapist.organization,
-                login_email=patient.therapist.login_email,
-            )
-
         return LoginResponseSchema(
             access_token=token,
             role="patient",
-            patient=PatientOutSchema(
-                patient_id=patient.patient_id,
-                therapist_id=patient.therapist_id,
-                therapist=therapist_out,
-                full_name=patient.full_name,
-                full_name_ur=patient.full_name_ur,
-                email=patient.email,
-                preferred_language=patient.preferred_language,  # type: ignore[arg-type]
-            ),
+            patient=_serialize_patient_out(patient),
         )
 
     # 2. Check therapist account
@@ -770,6 +753,26 @@ def login_user(payload: LoginRequestSchema, db: Session = Depends(get_db)):
 
 @app.get("/api/v1/therapist/me", response_model=TherapistOutSchema)
 def get_therapist_me(therapist: TherapistModel = Depends(get_current_therapist)):
+    return TherapistOutSchema(
+        therapist_id=therapist.therapist_id,
+        full_name=therapist.full_name,
+        organization=therapist.organization,
+        login_email=therapist.login_email,
+    )
+
+
+@app.patch("/api/v1/therapist/me", response_model=TherapistOutSchema)
+def update_therapist_me(
+    payload: UpdateTherapistProfileInSchema,
+    therapist: TherapistModel = Depends(get_current_therapist),
+    db: Session = Depends(get_db),
+):
+    if payload.full_name is not None and payload.full_name.strip():
+        therapist.full_name = payload.full_name.strip()
+    if payload.organization is not None and payload.organization.strip():
+        therapist.organization = payload.organization.strip()
+    db.commit()
+    db.refresh(therapist)
     return TherapistOutSchema(
         therapist_id=therapist.therapist_id,
         full_name=therapist.full_name,
@@ -1102,6 +1105,55 @@ def get_therapist_patient_detail(
 
     summary = _calculate_patient_summary(patient, db)
     return summary
+
+
+@app.patch(
+    "/api/v1/therapist/patients/{patient_id}",
+    response_model=TherapistPatientDetailOutSchema,
+)
+def update_therapist_patient_detail(
+    patient_id: str,
+    payload: UpdateTherapistPatientInSchema,
+    therapist: TherapistModel = Depends(get_current_therapist),
+    db: Session = Depends(get_db),
+):
+    patient = (
+        db.query(PatientModel)
+        .filter_by(patient_id=patient_id, therapist_id=therapist.therapist_id)
+        .first()
+    )
+    if not patient:
+        other_patient = db.query(PatientModel).filter_by(patient_id=patient_id).first()
+        if other_patient:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied: patient is assigned to another clinician",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Patient record not found",
+        )
+
+    if payload.full_name is not None and payload.full_name.strip():
+        patient.full_name = payload.full_name.strip()
+    if payload.age is not None:
+        patient.age = payload.age
+    if payload.gender is not None and payload.gender.strip():
+        patient.gender = payload.gender.strip()
+    if payload.condition is not None and payload.condition.strip():
+        patient.condition = payload.condition.strip()
+    if payload.phone_number is not None:
+        patient.phone_number = payload.phone_number.strip() or None
+    if payload.medical_notes is not None:
+        patient.medical_notes = payload.medical_notes.strip() or None
+    if payload.emergency_contact is not None:
+        patient.emergency_contact = payload.emergency_contact.strip() or None
+    if payload.rehabilitation_goals is not None:
+        patient.rehabilitation_goals = payload.rehabilitation_goals.strip() or None
+
+    db.commit()
+    db.refresh(patient)
+    return _calculate_patient_summary(patient, db)
 
 
 # ==============================================================================
@@ -1454,6 +1506,21 @@ def create_therapist_patient_assignment(
     db.commit()
     db.refresh(new_assignment)
 
+    side_txt = f", side: {new_assignment.laterality}" if new_assignment.laterality else ""
+    _create_notification(
+        db,
+        recipient_role="patient",
+        recipient_id=patient.patient_id,
+        category="assignment",
+        title=f"New Exercise Added: {exercise.name}",
+        message=(
+            f"Your physiotherapist added {exercise.name} to your plan: "
+            f"{new_assignment.prescribed_sets} sets × {new_assignment.prescribed_reps} reps "
+            f"(target {int(round(new_assignment.target_range))}°{side_txt})."
+        ),
+        related_entity_id=new_assignment.assignment_id,
+    )
+
     return _serialize_therapist_assignment(
         new_assignment, completed_sessions=0, exercise_name=exercise.name
     )
@@ -1491,6 +1558,12 @@ def update_therapist_assignment(
             detail="Access denied: assignment belongs to another clinician's patient",
         )
 
+    prev_target = float(assignment.target_range)
+    prev_sets = int(assignment.prescribed_sets)
+    prev_reps = int(assignment.prescribed_reps)
+    prev_status = str(assignment.status)
+    prev_laterality = assignment.laterality
+
     if "target_range" in payload.__fields_set__:
         try:
             validated_target = validate_exercise_target_angle(
@@ -1522,10 +1595,93 @@ def update_therapist_assignment(
     db.commit()
     db.refresh(assignment)
 
+    ex_row = db.query(ExerciseModel).filter_by(exercise_id=assignment.exercise_id).first()
+    ex_label = ex_row.name if ex_row else f"Exercise #{assignment.exercise_id}"
+    changes: List[str] = []
+    if int(assignment.prescribed_sets) != prev_sets:
+        changes.append(f"Sets: {prev_sets} → {assignment.prescribed_sets}")
+    if int(assignment.prescribed_reps) != prev_reps:
+        changes.append(f"Reps: {prev_reps} → {assignment.prescribed_reps}")
+    if abs(float(assignment.target_range) - prev_target) > 1e-6:
+        changes.append(
+            f"Target: {int(round(prev_target))}° → {int(round(assignment.target_range))}°"
+        )
+    if assignment.laterality != prev_laterality:
+        changes.append(f"Side: {prev_laterality or 'unset'} → {assignment.laterality}")
+    if assignment.status != prev_status:
+        changes.append(
+            "Unlocked in app" if assignment.status == "unlocked" else "Locked in app"
+        )
+
+    change_detail = "; ".join(changes) if changes else (
+        f"{assignment.prescribed_sets} sets × {assignment.prescribed_reps} reps "
+        f"(target {int(round(assignment.target_range))}°)"
+    )
+    _create_notification(
+        db,
+        recipient_role="patient",
+        recipient_id=patient.patient_id,
+        category="assignment",
+        title=f"Exercise Plan Updated: {ex_label}",
+        message=f"Your physiotherapist updated {ex_label}: {change_detail}.",
+        related_entity_id=assignment.assignment_id,
+    )
+
     completed_sessions = (
         db.query(SessionModel).filter_by(assignment_id=assignment.assignment_id).count()
     )
     return _serialize_therapist_assignment(assignment, completed_sessions)
+
+
+@app.delete("/api/v1/therapist/assignments/{assignment_id}")
+def remove_therapist_assignment(
+    assignment_id: str,
+    therapist: TherapistModel = Depends(get_current_therapist),
+    db: Session = Depends(get_db),
+):
+    """
+    Removes (or locks if historical sessions exist) a single patient's exercise
+    assignment without affecting any other patient, and notifies the patient.
+    """
+    assignment = (
+        db.query(ExerciseAssignmentModel)
+        .filter_by(assignment_id=assignment_id)
+        .first()
+    )
+    if not assignment:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Assignment not found",
+        )
+    patient = db.query(PatientModel).filter_by(patient_id=assignment.patient_id).first()
+    if not patient or patient.therapist_id != therapist.therapist_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: assignment belongs to another clinician's patient",
+        )
+
+    ex_row = db.query(ExerciseModel).filter_by(exercise_id=assignment.exercise_id).first()
+    ex_label = ex_row.name if ex_row else f"Exercise #{assignment.exercise_id}"
+    session_count = db.query(SessionModel).filter_by(assignment_id=assignment_id).count()
+
+    if session_count > 0:
+        assignment.status = "locked"
+        action_taken = "locked"
+    else:
+        db.delete(assignment)
+        action_taken = "removed"
+
+    db.commit()
+    _create_notification(
+        db,
+        recipient_role="patient",
+        recipient_id=patient.patient_id,
+        category="assignment",
+        title=f"Exercise Removed: {ex_label}",
+        message=f"Your physiotherapist removed {ex_label} from your active exercise plan.",
+        related_entity_id=assignment_id,
+    )
+    return {"assignment_id": assignment_id, "status": action_taken}
 
 
 @app.patch(
@@ -1581,6 +1737,22 @@ def update_therapist_assignment_target_angle(
     db.commit()
     db.refresh(assignment)
 
+    ex_row = db.query(ExerciseModel).filter_by(exercise_id=assignment.exercise_id).first()
+    ex_label = ex_row.name if ex_row else f"Exercise #{assignment.exercise_id}"
+    _create_notification(
+        db,
+        recipient_role="patient",
+        recipient_id=patient.patient_id,
+        category="assignment",
+        title=f"Prescription Updated: {ex_label}",
+        message=(
+            f"Your physiotherapist updated {ex_label} to "
+            f"{assignment.prescribed_sets} sets × {assignment.prescribed_reps} reps "
+            f"(target {int(round(assignment.target_range))}°, {assignment.status})."
+        ),
+        related_entity_id=assignment.assignment_id,
+    )
+
     completed_sessions = (
         db.query(SessionModel).filter_by(assignment_id=assignment.assignment_id).count()
     )
@@ -1622,6 +1794,22 @@ def toggle_therapist_assignment_lock(
     assignment.status = "locked" if assignment.status == "unlocked" else "unlocked"
     db.commit()
     db.refresh(assignment)
+
+    ex_row = db.query(ExerciseModel).filter_by(exercise_id=assignment.exercise_id).first()
+    ex_label = ex_row.name if ex_row else f"Exercise #{assignment.exercise_id}"
+    _create_notification(
+        db,
+        recipient_role="patient",
+        recipient_id=patient.patient_id,
+        category="assignment",
+        title=f"Prescription Updated: {ex_label}",
+        message=(
+            f"Your physiotherapist updated {ex_label} to "
+            f"{assignment.prescribed_sets} sets × {assignment.prescribed_reps} reps "
+            f"(target {int(round(assignment.target_range))}°, {assignment.status})."
+        ),
+        related_entity_id=assignment.assignment_id,
+    )
 
     completed_sessions = (
         db.query(SessionModel).filter_by(assignment_id=assignment.assignment_id).count()
@@ -2333,6 +2521,23 @@ def approve_therapist_recommendation(
 
     db.commit()
     db.refresh(rec)
+
+    ex_row = db.query(ExerciseModel).filter_by(exercise_id=target_exercise_id).first()
+    ex_label = ex_row.name if ex_row else f"Exercise #{target_exercise_id}"
+    _create_notification(
+        db,
+        recipient_role="patient",
+        recipient_id=patient.patient_id,
+        category="recommendation",
+        title=f"Care Plan Updated: {ex_label}",
+        message=(
+            f"Your physiotherapist approved an updated plan for {ex_label}: "
+            f"{rec.prescribed_sets or 3} sets × {rec.prescribed_reps or 12} reps"
+            + (f" (target {int(round(rec.target_range))}°)." if rec.target_range else ".")
+        ),
+        related_entity_id=rec.recommendation_id,
+    )
+
     return _serialize_recommendation(rec, patient, db)
 
 
@@ -2393,6 +2598,23 @@ def reject_therapist_recommendation(
 
     db.commit()
     db.refresh(rec)
+
+    ex_row = db.query(ExerciseModel).filter_by(exercise_id=target_exercise_id).first()
+    ex_label = ex_row.name if ex_row else f"Exercise #{target_exercise_id}"
+    _create_notification(
+        db,
+        recipient_role="patient",
+        recipient_id=patient.patient_id,
+        category="recommendation",
+        title=f"Care Plan Updated: {ex_label}",
+        message=(
+            f"Your physiotherapist approved an updated plan for {ex_label}: "
+            f"{rec.prescribed_sets or 3} sets × {rec.prescribed_reps or 12} reps"
+            + (f" (target {int(round(rec.target_range))}°)." if rec.target_range else ".")
+        ),
+        related_entity_id=rec.recommendation_id,
+    )
+
     return _serialize_recommendation(rec, patient, db)
 
 
@@ -2884,25 +3106,28 @@ def query_therapist_rag_assistant(
 
 @app.get("/api/v1/patients/me", response_model=PatientOutSchema)
 def get_me(patient: PatientModel = Depends(get_current_patient)):
-    therapist_out = (
-        TherapistOutSchema(
-            therapist_id=patient.therapist.therapist_id,
-            full_name=patient.therapist.full_name,
-            organization=patient.therapist.organization,
-            login_email=patient.therapist.login_email,
-        )
-        if patient.therapist
-        else None
-    )
-    return PatientOutSchema(
-        patient_id=patient.patient_id,
-        therapist_id=patient.therapist_id,
-        therapist=therapist_out,
-        full_name=patient.full_name,
-        full_name_ur=patient.full_name_ur,
-        email=patient.email,
-        preferred_language=patient.preferred_language,  # type: ignore[arg-type]
-    )
+    return _serialize_patient_out(patient)
+
+
+@app.patch("/api/v1/patients/me", response_model=PatientOutSchema)
+def update_patient_profile(
+    payload: UpdatePatientProfileInSchema,
+    patient: PatientModel = Depends(get_current_patient),
+    db: Session = Depends(get_db),
+):
+    if payload.full_name is not None and payload.full_name.strip():
+        patient.full_name = payload.full_name.strip()
+    if payload.phone_number is not None:
+        patient.phone_number = payload.phone_number.strip() or None
+    if payload.emergency_contact is not None:
+        patient.emergency_contact = payload.emergency_contact.strip() or None
+    if payload.rehabilitation_goals is not None:
+        patient.rehabilitation_goals = payload.rehabilitation_goals.strip() or None
+    if payload.preferred_language is not None:
+        patient.preferred_language = payload.preferred_language
+    db.commit()
+    db.refresh(patient)
+    return _serialize_patient_out(patient)
 
 
 @app.patch("/api/v1/patients/me/language", response_model=PatientOutSchema)
@@ -2914,7 +3139,7 @@ def update_patient_language(
     patient.preferred_language = payload.preferred_language
     db.commit()
     db.refresh(patient)
-    return get_me(patient)
+    return _serialize_patient_out(patient)
 
 
 @app.get(
@@ -2947,20 +3172,37 @@ def get_patient_recommendations(
 ):
     recs = (
         db.query(RecommendationModel)
-        .filter_by(patient_id=patient.patient_id, status="approved")
+        .filter(
+            RecommendationModel.patient_id == patient.patient_id,
+            RecommendationModel.status.in_(["approved", "modified"]),
+        )
+        .order_by(RecommendationModel.created_at.desc())
         .all()
     )
-    return [
-        {
-            "recommendation_id": r.recommendation_id,
-            "patient_id": r.patient_id,
-            "approved_by": r.approved_by,
-            "draft_text": r.draft_text,
-            "status": r.status,
-            "created_at": r.created_at,
-        }
-        for r in recs
-    ]
+    therapist_name = patient.therapist.full_name if patient.therapist else None
+    out = []
+    for r in recs:
+        ex_name = r.exercise.name if r.exercise else None
+        out.append(
+            {
+                "recommendation_id": r.recommendation_id,
+                "patient_id": r.patient_id,
+                "exercise_id": r.exercise_id,
+                "exercise_name": ex_name,
+                "approved_by": r.approved_by,
+                "therapist_name": therapist_name,
+                "draft_text": r.draft_text,
+                "prescribed_sets": r.prescribed_sets,
+                "prescribed_reps": r.prescribed_reps,
+                "target_range": r.target_range,
+                "progression_note": r.progression_note,
+                "rest_seconds": r.rest_seconds,
+                "status": "approved",
+                "reviewed_at": r.reviewed_at,
+                "created_at": r.created_at,
+            }
+        )
+    return out
 
 
 @app.post("/api/v1/sessions")
@@ -3082,6 +3324,30 @@ def create_session(
         .filter_by(exercise_id=assignment.exercise_id)
         .first()
     )
+    ex_label = exercise.name if exercise else "Assigned Exercise"
+    score_txt = (
+        f", avg form {session_row.mean_form_score}%"
+        if session_row.mean_form_score is not None
+        else ""
+    )
+    _create_notification(
+        db,
+        recipient_role="therapist",
+        recipient_id=patient.therapist_id,
+        category="session",
+        title=f"Session Completed: {patient.full_name}",
+        message=f"{patient.full_name} completed {ex_label} ({session_row.rep_count} reps{score_txt}).",
+        related_entity_id=session_id,
+    )
+    _create_notification(
+        db,
+        recipient_role="patient",
+        recipient_id=patient.patient_id,
+        category="progress",
+        title=f"Great work on {ex_label}!",
+        message=f"Completed {session_row.rep_count} reps{score_txt}. Your report is syncing with your physiotherapist.",
+        related_entity_id=session_id,
+    )
     return {
         "session_id": session_id,
         "assignment_id": assignment.assignment_id,
@@ -3179,6 +3445,8 @@ def list_sessions(
                     for m in r.repetition_metrics
                 ],
                 "detected_violations": r.detected_violations or [],
+                "assessment_report": r.assessment_report,
+                "therapist_feedback": r.therapist_feedback,
                 "share_preference": (
                     {
                         "share_id": r.share_preference.share_id,
@@ -3190,59 +3458,27 @@ def list_sessions(
                     if r.share_preference
                     else None
                 ),
+                "report": (
+                    {
+                        "report_id": r.report.report_id,
+                        "session_id": r.session_id,
+                        "summary_metrics": r.report.summary_metrics,
+                        "pose_evidence_uri": r.report.pose_evidence_uri,
+                        "generated_at": r.report.generated_at,
+                    }
+                    if r.report
+                    else None
+                ),
             }
         )
     return result
 
 
-@app.post("/api/v1/sessions/{session_id}/video")
-async def upload_session_video(
-    session_id: str,
-    request: Request,
-    patient: PatientModel = Depends(get_current_patient),
-    db: Session = Depends(get_db),
-):
-    """
-    Accepts binary MP4/MOV video bytes from the authenticated patient for a session
-    they own, stores the file strictly inside REHABIQ_STORAGE_DIR, and returns
-    the server-side storage URI for subsequent consent-controlled sharing.
-    """
-    session_row = (
-        db.query(SessionModel).filter_by(session_id=session_id).first()
-    )
-    if not session_row:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Session record not found",
-        )
+MAX_VIDEO_UPLOAD_BYTES = 500 * 1024 * 1024  # 500 MB streaming/chunked ceiling
+VIDEO_CHUNK_SIZE_BYTES = 5 * 1024 * 1024  # 5 MB per chunk
 
-    assignment = (
-        db.query(ExerciseAssignmentModel)
-        .filter_by(
-            assignment_id=session_row.assignment_id,
-            patient_id=patient.patient_id,
-        )
-        .first()
-    )
-    if not assignment:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Session does not belong to the authenticated patient",
-        )
 
-    video_bytes = await request.body()
-    if not video_bytes or len(video_bytes) == 0:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Video upload payload is empty.",
-        )
-    max_bytes = 50 * 1024 * 1024  # 50 MB safety cap
-    if len(video_bytes) > max_bytes:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail="Video recording exceeds the 50 MB upload limit.",
-        )
-
+def _resolve_session_video_paths(session_id: str):
     base_storage_dir = os.path.abspath(
         os.environ.get(
             "REHABIQ_STORAGE_DIR",
@@ -3260,7 +3496,6 @@ async def upload_session_video(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid session identifier.",
         )
-
     canonical_storage_dir = os.path.realpath(base_storage_dir)
     dest_path = os.path.realpath(os.path.join(canonical_storage_dir, f"{safe_id}.mp4"))
     if os.path.commonpath([dest_path, canonical_storage_dir]) != canonical_storage_dir:
@@ -3268,14 +3503,221 @@ async def upload_session_video(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Invalid storage destination path.",
         )
+    return canonical_storage_dir, safe_id, dest_path
 
-    with open(dest_path, "wb") as out_f:
-        out_f.write(video_bytes)
+
+def _assert_patient_owns_session(
+    session_id: str, patient: PatientModel, db: Session
+) -> tuple[SessionModel, ExerciseAssignmentModel]:
+    session_row = db.query(SessionModel).filter_by(session_id=session_id).first()
+    if not session_row:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Session record not found",
+        )
+    assignment = (
+        db.query(ExerciseAssignmentModel)
+        .filter_by(
+            assignment_id=session_row.assignment_id,
+            patient_id=patient.patient_id,
+        )
+        .first()
+    )
+    if not assignment:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Session does not belong to the authenticated patient",
+        )
+    return session_row, assignment
+
+
+@app.post("/api/v1/sessions/{session_id}/video")
+async def upload_session_video(
+    session_id: str,
+    request: Request,
+    patient: PatientModel = Depends(get_current_patient),
+    db: Session = Depends(get_db),
+):
+    """
+    Streams MP4/MOV video bytes directly to disk inside REHABIQ_STORAGE_DIR
+    (up to 500 MB) without buffering the full payload in memory.
+    """
+    _assert_patient_owns_session(session_id, patient, db)
+    _, _, dest_path = _resolve_session_video_paths(session_id)
+    tmp_path = f"{dest_path}.uploading"
+
+    total_bytes = 0
+    try:
+        with open(tmp_path, "wb") as out_f:
+            async for chunk in request.stream():
+                if not chunk:
+                    continue
+                total_bytes += len(chunk)
+                if total_bytes > MAX_VIDEO_UPLOAD_BYTES:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        detail="Video recording exceeds the 500 MB maximum storage limit.",
+                    )
+                out_f.write(chunk)
+        if total_bytes == 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Video upload payload is empty.",
+            )
+        os.replace(tmp_path, dest_path)
+    except Exception:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        raise
 
     return {
         "session_id": session_id,
         "video_uri": dest_path,
-        "size_bytes": len(video_bytes),
+        "size_bytes": total_bytes,
+        "content_type": "video/mp4",
+    }
+
+
+@app.post("/api/v1/sessions/{session_id}/video/chunks/init")
+def init_chunked_video_upload(
+    session_id: str,
+    patient: PatientModel = Depends(get_current_patient),
+    db: Session = Depends(get_db),
+):
+    """Initializes a resumable chunked video upload session (supports large videos >50 MB)."""
+    _assert_patient_owns_session(session_id, patient, db)
+    canonical_storage_dir, safe_id, _ = _resolve_session_video_paths(session_id)
+    upload_id = f"up-{safe_id}-{uuid.uuid4().hex[:10]}"
+    chunk_dir = os.path.realpath(os.path.join(canonical_storage_dir, ".chunks", upload_id))
+    os.makedirs(chunk_dir, exist_ok=True)
+    return {
+        "upload_id": upload_id,
+        "session_id": session_id,
+        "chunk_size_bytes": VIDEO_CHUNK_SIZE_BYTES,
+        "max_bytes": MAX_VIDEO_UPLOAD_BYTES,
+    }
+
+
+@app.put("/api/v1/sessions/{session_id}/video/chunks/{upload_id}/{chunk_index}")
+async def upload_video_chunk(
+    session_id: str,
+    upload_id: str,
+    chunk_index: int,
+    request: Request,
+    patient: PatientModel = Depends(get_current_patient),
+    db: Session = Depends(get_db),
+):
+    """Stores a single numbered video chunk (idempotent and retry-safe)."""
+    if chunk_index < 0 or chunk_index > 1000:
+        raise HTTPException(status_code=400, detail="Invalid chunk index.")
+    _assert_patient_owns_session(session_id, patient, db)
+    canonical_storage_dir, _, _ = _resolve_session_video_paths(session_id)
+    safe_upload_id = "".join(c for c in upload_id if c.isalnum() or c in ("-", "_"))
+    chunk_dir = os.path.realpath(
+        os.path.join(canonical_storage_dir, ".chunks", safe_upload_id)
+    )
+    if (
+        os.path.commonpath([chunk_dir, canonical_storage_dir]) != canonical_storage_dir
+        or not os.path.isdir(chunk_dir)
+    ):
+        raise HTTPException(status_code=404, detail="Chunk upload session not found.")
+
+    part_path = os.path.join(chunk_dir, f"{chunk_index:06d}.part")
+    chunk_bytes = 0
+    with open(part_path, "wb") as out_f:
+        async for piece in request.stream():
+            if not piece:
+                continue
+            chunk_bytes += len(piece)
+            if chunk_bytes > VIDEO_CHUNK_SIZE_BYTES * 2:
+                raise HTTPException(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    detail="Single chunk exceeds maximum chunk size.",
+                )
+            out_f.write(piece)
+    if chunk_bytes == 0:
+        raise HTTPException(status_code=400, detail="Chunk payload is empty.")
+    return {
+        "upload_id": safe_upload_id,
+        "chunk_index": chunk_index,
+        "size_bytes": chunk_bytes,
+    }
+
+
+@app.post("/api/v1/sessions/{session_id}/video/chunks/{upload_id}/complete")
+def complete_chunked_video_upload(
+    session_id: str,
+    upload_id: str,
+    payload: Optional[Dict[str, Any]] = None,
+    patient: PatientModel = Depends(get_current_patient),
+    db: Session = Depends(get_db),
+):
+    """Assembles uploaded chunks in order into the final session MP4 file."""
+    _assert_patient_owns_session(session_id, patient, db)
+    canonical_storage_dir, _, dest_path = _resolve_session_video_paths(session_id)
+    safe_upload_id = "".join(c for c in upload_id if c.isalnum() or c in ("-", "_"))
+    chunk_dir = os.path.realpath(
+        os.path.join(canonical_storage_dir, ".chunks", safe_upload_id)
+    )
+    if (
+        os.path.commonpath([chunk_dir, canonical_storage_dir]) != canonical_storage_dir
+        or not os.path.isdir(chunk_dir)
+    ):
+        raise HTTPException(status_code=404, detail="Chunk upload session not found.")
+
+    part_files = sorted(f for f in os.listdir(chunk_dir) if f.endswith(".part"))
+    if not part_files:
+        raise HTTPException(status_code=400, detail="No video chunks uploaded.")
+
+    expected_chunks = payload.get("total_chunks") if isinstance(payload, dict) else None
+    if isinstance(expected_chunks, int) and len(part_files) != expected_chunks:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Incomplete chunk upload: received {len(part_files)} of {expected_chunks} chunks.",
+        )
+
+    tmp_path = f"{dest_path}.assembling"
+    total_bytes = 0
+    try:
+        with open(tmp_path, "wb") as out_f:
+            for fname in part_files:
+                part_path = os.path.join(chunk_dir, fname)
+                with open(part_path, "rb") as in_f:
+                    while True:
+                        buf = in_f.read(1024 * 1024)
+                        if not buf:
+                            break
+                        total_bytes += len(buf)
+                        if total_bytes > MAX_VIDEO_UPLOAD_BYTES:
+                            raise HTTPException(
+                                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                                detail="Assembled video exceeds the 500 MB maximum storage limit.",
+                            )
+                        out_f.write(buf)
+        os.replace(tmp_path, dest_path)
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        for fname in part_files:
+            try:
+                os.remove(os.path.join(chunk_dir, fname))
+            except OSError:
+                pass
+        try:
+            os.rmdir(chunk_dir)
+        except OSError:
+            pass
+
+    return {
+        "session_id": session_id,
+        "video_uri": dest_path,
+        "size_bytes": total_bytes,
         "content_type": "video/mp4",
     }
 
@@ -3368,6 +3810,20 @@ def submit_session_share_preference(
 
     db.commit()
 
+    ex_row = db.query(ExerciseModel).filter_by(exercise_id=assignment.exercise_id).first()
+    ex_label = ex_row.name if ex_row else f"Exercise #{assignment.exercise_id}"
+    if payload.consent_given:
+        kind_txt = "video & report" if payload.mode == "video" and video_uri else "clinical report"
+        _create_notification(
+            db,
+            recipient_role="therapist",
+            recipient_id=patient.therapist_id,
+            category="report",
+            title=f"New Shared {kind_txt.title()}: {patient.full_name}",
+            message=f"{patient.full_name} shared a {kind_txt} for {ex_label}.",
+            related_entity_id=session_id,
+        )
+
     return {
         "share_preference": {
             "share_id": share_id,
@@ -3383,6 +3839,73 @@ def submit_session_share_preference(
             "pose_evidence_uri": payload.pose_evidence_uri,
             "generated_at": generated_at,
         },
+    }
+
+
+@app.delete("/api/v1/sessions/{session_id}/share")
+def revoke_session_share_preference(
+    session_id: str,
+    patient: PatientModel = Depends(get_current_patient),
+    db: Session = Depends(get_db),
+):
+    """
+    Allows the authenticated patient to withdraw/revoke sharing consent for a session,
+    making both report PDF and video inaccessible (403) to clinicians and removing
+    any stored video file.
+    """
+    session_row = db.query(SessionModel).filter_by(session_id=session_id).first()
+    if not session_row:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Session record not found",
+        )
+
+    assignment = (
+        db.query(ExerciseAssignmentModel)
+        .filter_by(
+            assignment_id=session_row.assignment_id,
+            patient_id=patient.patient_id,
+        )
+        .first()
+    )
+    if not assignment:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Session does not belong to the authenticated patient",
+        )
+
+    existing_share = (
+        db.query(SharePreferenceModel).filter_by(session_id=session_id).first()
+    )
+    if existing_share:
+        if existing_share.video_uri and os.path.isfile(existing_share.video_uri):
+            try:
+                os.remove(existing_share.video_uri)
+            except OSError:
+                pass
+        existing_share.consent_given = False
+        existing_share.video_uri = None
+        existing_share.mode = "report-only"
+        db.commit()
+
+    ex_row = db.query(ExerciseModel).filter_by(exercise_id=assignment.exercise_id).first()
+    ex_label = ex_row.name if ex_row else f"Exercise #{assignment.exercise_id}"
+    if payload.consent_given:
+        kind_txt = "video & report" if payload.mode == "video" and video_uri else "clinical report"
+        _create_notification(
+            db,
+            recipient_role="therapist",
+            recipient_id=patient.therapist_id,
+            category="report",
+            title=f"New Shared {kind_txt.title()}: {patient.full_name}",
+            message=f"{patient.full_name} shared a {kind_txt} for {ex_label}.",
+            related_entity_id=session_id,
+        )
+
+    return {
+        "session_id": session_id,
+        "consent_given": False,
+        "status": "revoked",
     }
 
 
@@ -3880,6 +4403,283 @@ async def predict_stage1_exercise_sequence(request: Request):
             detail=str(exc),
         ) from exc
 
+
+# SECTION: NOTIFICATIONS (PATIENT & THERAPIST) + PATIENT ACCOUNT SECURITY
+# ==============================================================================
+
+
+def _create_notification(
+    db: Session,
+    recipient_role: str,
+    recipient_id: str,
+    category: str,
+    title: str,
+    message: str,
+    related_entity_id: Optional[str] = None,
+) -> NotificationModel:
+    row = NotificationModel(
+        notification_id=f"notif-{uuid.uuid4().hex[:10]}",
+        recipient_role=recipient_role,
+        recipient_id=recipient_id,
+        category=category,
+        title=title,
+        message=message,
+        related_entity_id=related_entity_id,
+        is_read=False,
+        created_at=datetime.utcnow().isoformat() + "Z",
+    )
+    db.add(row)
+    db.commit()
+    return row
+
+
+def _serialize_notification(row: NotificationModel) -> Dict[str, Any]:
+    return {
+        "notification_id": row.notification_id,
+        "recipient_role": row.recipient_role,
+        "recipient_id": row.recipient_id,
+        "category": row.category,
+        "title": row.title,
+        "message": row.message,
+        "related_entity_id": row.related_entity_id,
+        "is_read": bool(row.is_read),
+        "created_at": row.created_at,
+    }
+
+
+@app.get(
+    "/api/v1/patients/me/notifications",
+    response_model=List[NotificationOutSchema],
+)
+def list_patient_notifications(
+    patient: PatientModel = Depends(get_current_patient),
+    db: Session = Depends(get_db),
+):
+    rows = (
+        db.query(NotificationModel)
+        .filter_by(recipient_role="patient", recipient_id=patient.patient_id)
+        .order_by(NotificationModel.created_at.desc())
+        .limit(40)
+        .all()
+    )
+    return [_serialize_notification(r) for r in rows]
+
+
+@app.patch(
+    "/api/v1/patients/me/notifications/{notification_id}/read",
+    response_model=NotificationOutSchema,
+)
+def mark_patient_notification_read(
+    notification_id: str,
+    patient: PatientModel = Depends(get_current_patient),
+    db: Session = Depends(get_db),
+):
+    row = (
+        db.query(NotificationModel)
+        .filter_by(
+            notification_id=notification_id,
+            recipient_role="patient",
+            recipient_id=patient.patient_id,
+        )
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    row.is_read = True
+    db.commit()
+    db.refresh(row)
+    return _serialize_notification(row)
+
+
+@app.post("/api/v1/patients/me/notifications/read-all")
+def mark_all_patient_notifications_read(
+    patient: PatientModel = Depends(get_current_patient),
+    db: Session = Depends(get_db),
+):
+    updated = (
+        db.query(NotificationModel)
+        .filter_by(
+            recipient_role="patient",
+            recipient_id=patient.patient_id,
+            is_read=False,
+        )
+        .update({"is_read": True})
+    )
+    db.commit()
+    return {"marked_read": updated}
+
+
+@app.get(
+    "/api/v1/therapist/notifications",
+    response_model=List[NotificationOutSchema],
+)
+def list_therapist_notifications(
+    therapist: TherapistModel = Depends(get_current_therapist),
+    db: Session = Depends(get_db),
+):
+    rows = (
+        db.query(NotificationModel)
+        .filter_by(recipient_role="therapist", recipient_id=therapist.therapist_id)
+        .order_by(NotificationModel.created_at.desc())
+        .limit(50)
+        .all()
+    )
+    return [_serialize_notification(r) for r in rows]
+
+
+@app.patch(
+    "/api/v1/therapist/notifications/{notification_id}/read",
+    response_model=NotificationOutSchema,
+)
+def mark_therapist_notification_read(
+    notification_id: str,
+    therapist: TherapistModel = Depends(get_current_therapist),
+    db: Session = Depends(get_db),
+):
+    row = (
+        db.query(NotificationModel)
+        .filter_by(
+            notification_id=notification_id,
+            recipient_role="therapist",
+            recipient_id=therapist.therapist_id,
+        )
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    row.is_read = True
+    db.commit()
+    db.refresh(row)
+    return _serialize_notification(row)
+
+
+@app.post("/api/v1/therapist/notifications/read-all")
+def mark_all_therapist_notifications_read(
+    therapist: TherapistModel = Depends(get_current_therapist),
+    db: Session = Depends(get_db),
+):
+    updated = (
+        db.query(NotificationModel)
+        .filter_by(
+            recipient_role="therapist",
+            recipient_id=therapist.therapist_id,
+            is_read=False,
+        )
+        .update({"is_read": True})
+    )
+    db.commit()
+    return {"marked_read": updated}
+
+
+@app.patch("/api/v1/patients/me/credentials")
+def update_patient_credentials(
+    payload: PatientCredentialsUpdateInSchema,
+    patient: PatientModel = Depends(get_current_patient),
+    db: Session = Depends(get_db),
+):
+    """
+    Allows an authenticated patient to securely update their email address and/or
+    password after verifying their current password. Issues a fresh JWT token.
+    """
+    if not verify_password(payload.current_password, patient.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Current password is incorrect.",
+        )
+
+    if not payload.new_email and not payload.new_password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Provide a new email address or a new password to update.",
+        )
+
+    updated_fields: List[str] = []
+
+    if payload.new_email is not None:
+        normalized_email = payload.new_email.strip().lower()
+        if "@" not in normalized_email or "." not in normalized_email.split("@")[-1]:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Please enter a valid email address.",
+            )
+        if normalized_email != patient.email.lower():
+            existing = (
+                db.query(PatientModel)
+                .filter(func.lower(PatientModel.email) == normalized_email)
+                .first()
+            )
+            if existing and existing.patient_id != patient.patient_id:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="That email address is already registered to another account.",
+                )
+            patient.email = normalized_email
+            updated_fields.append("email")
+
+    if payload.new_password is not None:
+        new_pwd = payload.new_password
+        if len(new_pwd) < 8 or not any(c.isalpha() for c in new_pwd) or not any(c.isdigit() for c in new_pwd):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="New password must be at least 8 characters and include both letters and numbers.",
+            )
+        if payload.confirm_password is not None and new_pwd != payload.confirm_password:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="New password and confirmation do not match.",
+            )
+        if verify_password(new_pwd, patient.password_hash):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="New password must be different from your current password.",
+            )
+        patient.password_hash = hash_password(new_pwd)
+        updated_fields.append("password")
+
+    db.commit()
+    db.refresh(patient)
+
+    now_utc = datetime.now(timezone.utc)
+    fresh_token = jwt.encode(
+        {
+            "sub": patient.patient_id,
+            "role": "patient",
+            "iat": now_utc,
+            "exp": now_utc + timedelta(hours=24),
+        },
+        JWT_SECRET,
+        algorithm=JWT_ALGORITHM,
+    )
+    therapist_out = None
+    if patient.therapist:
+        therapist_out = {
+            "therapist_id": patient.therapist.therapist_id,
+            "full_name": patient.therapist.full_name,
+            "organization": patient.therapist.organization,
+            "login_email": patient.therapist.login_email,
+        }
+
+    return {
+        "access_token": fresh_token,
+        "token_type": "bearer",
+        "updated_fields": updated_fields,
+        "patient": {
+            "patient_id": patient.patient_id,
+            "therapist_id": patient.therapist_id,
+            "full_name": patient.full_name,
+            "full_name_ur": patient.full_name_ur,
+            "email": patient.email,
+            "preferred_language": patient.preferred_language,
+            "age": patient.age,
+            "gender": patient.gender,
+            "condition": patient.condition,
+            "phone_number": patient.phone_number,
+            "medical_notes": patient.medical_notes,
+            "emergency_contact": patient.emergency_contact,
+            "rehabilitation_goals": patient.rehabilitation_goals,
+            "therapist": therapist_out,
+        },
+    }
 
 
 

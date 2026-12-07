@@ -1,5 +1,6 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -46,6 +47,12 @@ export const PatientDashboardScreen: React.FC<PatientDashboardScreenProps> = ({
     exercises,
     sessions,
     recommendations,
+    notifications,
+    unreadNotificationCount,
+    refreshAssignments,
+    refreshNotifications,
+    markNotificationRead,
+    markAllNotificationsRead,
     strings,
     language,
     setLanguage,
@@ -54,6 +61,8 @@ export const PatientDashboardScreen: React.FC<PatientDashboardScreenProps> = ({
     backendError,
   } = useAppContext();
 
+  const [notificationsOpen, setNotificationsOpen] = useState<boolean>(false);
+
   const isUr = language === 'ur';
   const assignedExercises = exercises.filter(ex => ex.isUnlocked);
   const primaryExercise =
@@ -61,9 +70,9 @@ export const PatientDashboardScreen: React.FC<PatientDashboardScreenProps> = ({
     assignedExercises[0] ??
     exercises[5];
 
-  const firstNameEn = patient?.full_name.split(' ')[0] ?? 'Ayesha';
+  const firstNameEn = patient?.full_name?.split(' ')[0] ?? 'Patient';
   const displayName = isUr
-    ? (patient?.full_name_ur ?? 'عائشہ ملک')
+    ? (patient?.full_name_ur ?? patient?.full_name ?? 'مریض')
     : firstNameEn;
 
   // Compute real progress metrics from session history
@@ -112,44 +121,7 @@ export const PatientDashboardScreen: React.FC<PatientDashboardScreenProps> = ({
         showsVerticalScrollIndicator={true}
         nestedScrollEnabled={true}
         directionalLockEnabled={true}
-        keyboardShouldPersistTaps="handled"
-        onLayout={e => {
-          void fetch('http://127.0.0.1:8099/diag', {
-            method: 'POST',
-            body: JSON.stringify({ event: 'onLayout', layout: e.nativeEvent.layout }),
-          }).catch(() => {});
-        }}
-        onContentSizeChange={(w, h) => {
-          void fetch('http://127.0.0.1:8099/diag', {
-            method: 'POST',
-            body: JSON.stringify({ event: 'onContentSizeChange', w, h }),
-          }).catch(() => {});
-        }}
-        onTouchStart={e => {
-          void fetch('http://127.0.0.1:8099/diag', {
-            method: 'POST',
-            body: JSON.stringify({ event: 'onTouchStart', pageY: e.nativeEvent.pageY }),
-          }).catch(() => {});
-        }}
-        onTouchMove={e => {
-          void fetch('http://127.0.0.1:8099/diag', {
-            method: 'POST',
-            body: JSON.stringify({ event: 'onTouchMove', pageY: e.nativeEvent.pageY }),
-          }).catch(() => {});
-        }}
-        onScrollBeginDrag={e => {
-          void fetch('http://127.0.0.1:8099/diag', {
-            method: 'POST',
-            body: JSON.stringify({ event: 'onScrollBeginDrag', y: e.nativeEvent.contentOffset.y }),
-          }).catch(() => {});
-        }}
-        onScroll={e => {
-          void fetch('http://127.0.0.1:8099/diag', {
-            method: 'POST',
-            body: JSON.stringify({ event: 'onScroll', y: Math.round(e.nativeEvent.contentOffset.y) }),
-          }).catch(() => {});
-        }}
-        scrollEventThrottle={16}>
+        keyboardShouldPersistTaps="handled">
         {/* ================================================================= */}
         {/* 1. SCENIC HEADER & GREETING (Reference 1 Top Section)              */}
         {/* ================================================================= */}
@@ -192,6 +164,26 @@ export const PatientDashboardScreen: React.FC<PatientDashboardScreenProps> = ({
                 <Text style={styles.langPillText}>
                   {language === 'en' ? 'اردو' : 'EN'}
                 </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Notifications"
+                testID="patient-notifications-btn"
+                style={styles.notifCircle}
+                onPress={() => {
+                  setNotificationsOpen(true);
+                  void refreshNotifications();
+                  void refreshAssignments();
+                }}>
+                <Text style={styles.profileIconText}>🔔</Text>
+                {unreadNotificationCount > 0 ? (
+                  <View style={styles.notifBadge}>
+                    <Text style={styles.notifBadgeText}>
+                      {unreadNotificationCount > 9 ? '9+' : unreadNotificationCount}
+                    </Text>
+                  </View>
+                ) : null}
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -629,6 +621,11 @@ export const PatientDashboardScreen: React.FC<PatientDashboardScreenProps> = ({
                   <Text style={[styles.sessionSub, isUr && styles.textRight]}>
                     {sess.rep_count} {strings.dashboard.repsUnit} •{' '}
                     {sess.sets_completed} {strings.dashboard.setsUnit}
+                    {sess.therapist_feedback
+                      ? isUr
+                        ? ' • ✓ تھراپسٹ کا مشورہ'
+                        : ' • ✓ Therapist feedback'
+                      : ''}
                   </Text>
                 </View>
                 <View style={styles.sessionScoreBadge}>
@@ -643,6 +640,125 @@ export const PatientDashboardScreen: React.FC<PatientDashboardScreenProps> = ({
           )}
         </View>
       </ScrollView>
+
+      {/* Patient Notifications Center Modal */}
+      <Modal
+        visible={notificationsOpen}
+        transparent={true}
+        animationType="slide"
+        onRequestClose={() => setNotificationsOpen(false)}>
+        <View style={styles.notifModalBackdrop}>
+          <View style={styles.notifModalCard}>
+            <View
+              style={[
+                styles.notifModalHeader,
+                isRTL ? styles.rowReverse : styles.rowNormal,
+              ]}>
+              <View>
+                <Text style={[styles.notifModalTitle, isUr && styles.textRight]}>
+                  {isUr ? 'اطلاعات' : 'Notifications'}
+                </Text>
+                <Text style={[styles.notifModalSub, isUr && styles.textRight]}>
+                  {unreadNotificationCount > 0
+                    ? isUr
+                      ? `${unreadNotificationCount} نئی اطلاعات`
+                      : `${unreadNotificationCount} unread update${unreadNotificationCount === 1 ? '' : 's'}`
+                    : isUr
+                      ? 'تمام اطلاعات پڑھی جا چکی ہیں'
+                      : 'You are all caught up'}
+                </Text>
+              </View>
+              <View style={styles.notifHeaderBtns}>
+                {unreadNotificationCount > 0 ? (
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    style={styles.notifMarkAllBtn}
+                    onPress={() => void markAllNotificationsRead()}>
+                    <Text style={styles.notifMarkAllText}>
+                      {isUr ? 'سب پڑھا ہوا نشان زد کریں' : 'Mark all read'}
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel="Close Notifications"
+                  style={styles.notifCloseBtn}
+                  onPress={() => setNotificationsOpen(false)}>
+                  <Text style={styles.notifCloseText}>✕</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            <ScrollView style={styles.notifListScroll}>
+              {notifications.length === 0 ? (
+                <View style={styles.notifEmptyBox}>
+                  <Text style={styles.notifEmptyText}>
+                    {isUr
+                      ? 'ابھی کوئی اطلاع موجود نہیں۔ ورزش کی تفویض، سیشن رپورٹس اور پیش رفت کی اپ ڈیٹس یہاں نظر آئیں گی۔'
+                      : 'No notifications yet. Assignment changes, session reports, and progress updates will appear here.'}
+                  </Text>
+                </View>
+              ) : (
+                notifications.map(item => {
+                  const tsMs = Date.parse(item.created_at);
+                  const formattedTime = Number.isNaN(tsMs)
+                    ? ''
+                    : (() => {
+                        const diffMin = Math.max(0, Math.floor((Date.now() - tsMs) / 60000));
+                        if (diffMin < 1) return isUr ? 'ابھی' : 'Just now';
+                        if (diffMin < 60) return isUr ? `${diffMin} منٹ پہلے` : `${diffMin}m ago`;
+                        const d = new Date(tsMs);
+                        return d.toLocaleString(isUr ? 'ur-PK' : 'en-US', {
+                          month: 'short',
+                          day: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        });
+                      })();
+                  return (
+                    <TouchableOpacity
+                      key={item.notification_id}
+                      activeOpacity={0.85}
+                      style={[
+                        styles.notifItemRow,
+                        !item.is_read && styles.notifItemUnread,
+                      ]}
+                      onPress={() => {
+                        void markNotificationRead(item.notification_id);
+                        if (
+                          item.category === 'assignment' ||
+                          item.category === 'recommendation'
+                        ) {
+                          void refreshAssignments();
+                        }
+                      }}>
+                      <View style={styles.notifItemTopRow}>
+                        <View style={styles.notifCatPill}>
+                          <Text style={styles.notifCatText}>
+                            {item.category.toUpperCase()}
+                          </Text>
+                        </View>
+                        <View style={styles.notifTimeWrap}>
+                          {formattedTime ? (
+                            <Text style={styles.notifTimeText}>{formattedTime}</Text>
+                          ) : null}
+                          {!item.is_read ? <View style={styles.notifUnreadDot} /> : null}
+                        </View>
+                      </View>
+                      <Text style={[styles.notifItemTitle, isUr && styles.textRight]}>
+                        {item.title}
+                      </Text>
+                      <Text style={[styles.notifItemMsg, isUr && styles.textRight]}>
+                        {item.message}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 };
@@ -1128,5 +1244,163 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '800',
+  },
+  notifCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255,255,255,0.92)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  notifBadge: {
+    position: 'absolute',
+    top: -3,
+    right: -3,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: '#C88A2B',
+    paddingHorizontal: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+  },
+  notifBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  notifModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(24, 34, 29, 0.45)',
+    justifyContent: 'flex-end',
+  },
+  notifModalCard: {
+    backgroundColor: RehabIQTheme.colors.surface,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    maxHeight: '78%',
+    paddingBottom: 24,
+  },
+  notifModalHeader: {
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: RehabIQTheme.colors.borderSubtle,
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  notifModalTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: RehabIQTheme.colors.textPrimary,
+  },
+  notifModalSub: {
+    fontSize: 12,
+    color: RehabIQTheme.colors.textMuted,
+    marginTop: 2,
+  },
+  notifHeaderBtns: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  notifMarkAllBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+    backgroundColor: '#E6F0EC',
+  },
+  notifMarkAllText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: RehabIQTheme.colors.primary,
+  },
+  notifCloseBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: RehabIQTheme.colors.background,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  notifCloseText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: RehabIQTheme.colors.textSecondary,
+  },
+  notifListScroll: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+  },
+  notifEmptyBox: {
+    padding: 24,
+    alignItems: 'center',
+  },
+  notifEmptyText: {
+    fontSize: 13,
+    color: RehabIQTheme.colors.textMuted,
+    textAlign: 'center',
+    lineHeight: 19,
+  },
+  notifItemRow: {
+    padding: 14,
+    borderRadius: 14,
+    backgroundColor: RehabIQTheme.colors.background,
+    borderWidth: 1,
+    borderColor: RehabIQTheme.colors.borderSubtle,
+    marginBottom: 10,
+  },
+  notifItemUnread: {
+    backgroundColor: '#F1F8F4',
+    borderColor: '#C4DFD0',
+  },
+  notifItemTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  notifCatPill: {
+    backgroundColor: '#E6F0EC',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 8,
+  },
+  notifCatText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: RehabIQTheme.colors.primary,
+    letterSpacing: 0.5,
+  },
+  notifUnreadDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: RehabIQTheme.colors.primary,
+  },
+  notifTimeWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  notifTimeText: {
+    fontSize: 10,
+    color: RehabIQTheme.colors.textMuted,
+    fontWeight: '600',
+  },
+  notifItemTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: RehabIQTheme.colors.textPrimary,
+  },
+  notifItemMsg: {
+    fontSize: 12,
+    color: RehabIQTheme.colors.textSecondary,
+    marginTop: 3,
+    lineHeight: 17,
   },
 });

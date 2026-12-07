@@ -1,7 +1,7 @@
 export const ANDROID_EMULATOR_API_BASE_URL = 'http://10.0.2.2:8000/api/v1';
 export const LOCALHOST_API_BASE_URL = 'http://127.0.0.1:8000/api/v1';
 export const PHYSICAL_DEVICE_LAN_API_BASE_URL =
-  'http://MCs-MacBook-Pro.local:8000/api/v1';
+  'http://10.25.132.95:8000/api/v1';
 
 const API_BASE_URL_STORAGE_KEY = '@rehabiq/backend_base_url';
 

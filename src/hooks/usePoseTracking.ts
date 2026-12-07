@@ -389,7 +389,7 @@ export function usePoseTracking({
   const targetRangeDeg = activeTargetRangeDeg;
   const totalSetsPrescribed =
     exercise.assignment?.prescribed_sets ?? exercise.default_sets ?? 3;
-  const targetRepsPerSide =
+  const prescribedRepsForSession =
     exercise.assignment?.prescribed_reps ?? exercise.default_reps ?? 12;
   const lateralityPolicy = getExerciseLateralityPolicy(exercise.exercise_id);
 
@@ -443,7 +443,7 @@ export function usePoseTracking({
         prescribedLaterality: authoritativePrescribedLaterality,
         selectedOption: authoritativeInitialOption,
         totalSets: totalSetsPrescribed,
-        targetRepsPerSide,
+        prescribedReps: prescribedRepsForSession,
       }),
     );
   const bilateralWorkflowRef = useRef<BilateralWorkflowState>(bilateralWorkflow);
@@ -457,7 +457,7 @@ export function usePoseTracking({
         prescribedLaterality: authoritativePrescribedLaterality,
         selectedOption: authoritativeInitialOption,
         totalSets: totalSetsPrescribed,
-        targetRepsPerSide,
+        prescribedReps: prescribedRepsForSession,
       });
       bilateralWorkflowRef.current = initialWf;
       setBilateralWorkflow(initialWf);
@@ -477,7 +477,7 @@ export function usePoseTracking({
     authoritativePrescribedLaterality,
     authoritativeInitialOption,
     totalSetsPrescribed,
-    targetRepsPerSide,
+    prescribedRepsForSession,
     language,
   ]);
 
@@ -1629,16 +1629,26 @@ export function usePoseTracking({
       // CRITICAL STABILITY INVARIANT: Never run rolling-window inference over idle/partial
       // frames to overwrite locked repetition results. REHAB24-6 inference runs strictly
       // on each cleanly segmented repetition at cycle completion (below).
+      const activeFrameWorkingSide =
+        bilateralWorkflowRef.current.mode === 'SEQUENTIAL_BILATERAL'
+          ? bilateralWorkflowRef.current.activeSide
+          : lockedWorkingSide;
+
       const rehab246Mapping = getRehab246ExerciseByAppId(exercise.exercise_id);
       const rehab246LowerBodyReady = Boolean(
         rehab246Mapping &&
           !stage1MismatchActiveRef.current &&
-          !latestFrame.joints.left_hip?.isMissing &&
-          !latestFrame.joints.right_hip?.isMissing &&
-          !latestFrame.joints.left_knee?.isMissing &&
-          !latestFrame.joints.right_knee?.isMissing &&
-          !latestFrame.joints.left_ankle?.isMissing &&
-          !latestFrame.joints.right_ankle?.isMissing,
+          (exercise.exercise_id === 9 &&
+          (activeFrameWorkingSide === 'left' || activeFrameWorkingSide === 'right')
+            ? !latestFrame.joints[`${activeFrameWorkingSide}_hip`]?.isMissing &&
+              !latestFrame.joints[`${activeFrameWorkingSide}_knee`]?.isMissing &&
+              !latestFrame.joints[`${activeFrameWorkingSide}_ankle`]?.isMissing
+            : !latestFrame.joints.left_hip?.isMissing &&
+              !latestFrame.joints.right_hip?.isMissing &&
+              !latestFrame.joints.left_knee?.isMissing &&
+              !latestFrame.joints.right_knee?.isMissing &&
+              !latestFrame.joints.left_ankle?.isMissing &&
+              !latestFrame.joints.right_ankle?.isMissing),
       );
 
       // Run exercise-specific movement analyzer & therapist-approved guidance engine (5 MobiPhysio + 3 REHAB24-6)
@@ -1650,11 +1660,6 @@ export function usePoseTracking({
             frameJointsArr.length
           : 0;
       trackingStatsRef.current.confidenceSum += frameAvgConf;
-
-      const activeFrameWorkingSide =
-        bilateralWorkflowRef.current.mode === 'SEQUENTIAL_BILATERAL'
-          ? bilateralWorkflowRef.current.activeSide
-          : lockedWorkingSide;
 
       let approvedGuidanceEmitted = false;
       if (activeProtocol) {
@@ -1749,7 +1754,9 @@ export function usePoseTracking({
       // Run separate joint-angle / state-based rule engine (FR-03)
       const prevRulePhase = ruleStateRef.current.phase;
       const targetReps =
-        exercise.assignment?.prescribed_reps ?? exercise.default_reps ?? 12;
+        wfBeforeFrame.mode === 'SEQUENTIAL_BILATERAL'
+          ? wfBeforeFrame.targetRepsPerSide
+          : (exercise.assignment?.prescribed_reps ?? exercise.default_reps ?? 12);
       const stepOut = processFrameWithRuleEngine(
         ruleStateRef.current,
         latestFrame,
@@ -2025,6 +2032,9 @@ export function usePoseTracking({
             set_no: repData.setNo,
             form_score: repData.ruleFormScore,
             peak_angle_deg: repData.peakAngleDeg,
+            ...(typeof repData.minKneeAngleDeg === 'number'
+              ? { min_knee_angle_deg: repData.minKneeAngleDeg }
+              : {}),
             target_angle_deg: repData.targetAngleDeg,
             violation_flags: repData.violations.map(v => v.title_en),
             temporal_classification:
@@ -2096,6 +2106,9 @@ export function usePoseTracking({
             set_no: repData.setNo,
             form_score: repData.ruleFormScore,
             peak_angle_deg: repData.peakAngleDeg,
+            ...(typeof repData.minKneeAngleDeg === 'number'
+              ? { min_knee_angle_deg: repData.minKneeAngleDeg }
+              : {}),
             target_angle_deg: repData.targetAngleDeg,
             violation_flags: repData.violations.map(v => v.title_en),
             temporal_classification:

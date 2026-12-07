@@ -170,6 +170,8 @@ export interface RepetitionMetric {
   is_accepted?: boolean;
   attempt_seq?: number;
   working_side?: AnatomicalSide | null;
+  /** Minimum interior bent-knee angle (hip–knee–ankle, in degrees) reached during the repetition (e.g. Forward Lunge ~85°–95°). */
+  min_knee_angle_deg?: number | null;
   timestamp_ms: number;
 }
 
@@ -348,6 +350,7 @@ export interface ExerciseSessionRecord {
   repetition_metrics: RepetitionMetric[];
   detected_violations: MovementRuleViolation[];
   assessment_report?: SessionAssessmentReport;
+  therapist_feedback?: string | null;
   share_preference?: SharePreference;
   report?: SessionReport;
 }
@@ -367,16 +370,32 @@ export interface PatientProfile {
   full_name_ur?: string;
   email: string;
   preferred_language: SupportedLanguage;
+  age?: number | null;
+  gender?: string | null;
+  condition?: string | null;
   condition_summary?: string;
+  phone_number?: string | null;
+  medical_notes?: string | null;
+  emergency_contact?: string | null;
+  rehabilitation_goals?: string | null;
+  created_at?: string | null;
   care_plan_week?: number;
 }
 
 export interface TherapistRecommendation {
   recommendation_id: string;
   patient_id: string;
+  exercise_id?: number | null;
+  exercise_name?: string | null;
   approved_by: string | null;
-  therapist_name?: string;
+  therapist_name?: string | null;
   draft_text: string;
+  prescribed_sets?: number | null;
+  prescribed_reps?: number | null;
+  target_range?: number | null;
+  progression_note?: string | null;
+  rest_seconds?: number | null;
+  reviewed_at?: string | null;
   status: 'draft' | 'approved';
   created_at: string;
 }
@@ -417,4 +436,16 @@ export interface CoachChatMessage {
     label_ur: string;
     action_type: 'show_exercise_guide' | 'message_therapist' | 'ask_followup';
   }>;
+}
+
+export interface AppNotification {
+  notification_id: string;
+  recipient_role: 'patient' | 'therapist';
+  recipient_id: string;
+  category: 'assignment' | 'session' | 'report' | 'progress' | 'recommendation';
+  title: string;
+  message: string;
+  related_entity_id?: string | null;
+  is_read: boolean;
+  created_at: string;
 }

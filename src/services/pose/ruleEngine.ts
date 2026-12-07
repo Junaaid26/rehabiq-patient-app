@@ -56,7 +56,64 @@ import {
   Rehab246RepTracker,
   updateRehab246CyclePostureStats,
 } from '../ai/rehab246Evaluation';
-import { getExerciseLateralityPolicy } from './laterality';
+import {
+  getExerciseLateralityPolicy,
+  normalizeLateralitySelection,
+} from './laterality';
+
+export type ForwardLungeCyclePhase =
+  | 'UNINITIALIZED'
+  | 'STANDING'
+  | 'LOWERING'
+  | 'BOTTOM'
+  | 'RISING';
+
+export interface ForwardLungeCycleTracker {
+  phase: ForwardLungeCyclePhase;
+  lockedSide: 'left' | 'right' | null;
+  startKneeAngleDeg: number;
+  currentKneeAngleDeg: number;
+  minKneeAngleDeg: number;
+  maxRiseKneeAngleDeg: number;
+  lastCompletedMinKneeAngleDeg: number | null;
+  loweringObserved: boolean;
+  bottomReached: boolean;
+  risingObserved: boolean;
+  loweringFrames: number;
+  bottomFrames: number;
+  risingFrames: number;
+  recentRawKneeAngles: number[];
+}
+
+export function createInitialForwardLungeTracker(): ForwardLungeCycleTracker {
+  return {
+    phase: 'UNINITIALIZED',
+    lockedSide: null,
+    startKneeAngleDeg: 180,
+    currentKneeAngleDeg: 180,
+    minKneeAngleDeg: 180,
+    maxRiseKneeAngleDeg: 180,
+    lastCompletedMinKneeAngleDeg: null,
+    loweringObserved: false,
+    bottomReached: false,
+    risingObserved: false,
+    loweringFrames: 0,
+    bottomFrames: 0,
+    risingFrames: 0,
+    recentRawKneeAngles: [],
+  };
+}
+
+function medianOfRecentAngles(values: readonly number[]): number {
+  if (values.length === 0) {
+    return 180;
+  }
+  if (values.length < 3) {
+    return values[values.length - 1];
+  }
+  const sorted = [...values.slice(-3)].sort((a, b) => a - b);
+  return sorted[1];
+}
 
 export interface ExerciseRepetitionCounters {
   repCount: number;
@@ -145,6 +202,8 @@ export interface RuleEngineState {
   rehab246LiveFormScore?: number | null;
   /** REHAB24-6 (Ex 6, 7, 9) authoritative exercise-specific repetition state machine tracker. */
   rehab246Tracker?: Rehab246RepTracker;
+  /** Forward Lunge (#9) dedicated lowering-and-rising interior bent-knee cycle tracker. */
+  forwardLungeTracker?: ForwardLungeCycleTracker;
   debugTelemetry?: RuleDebugTelemetry;
 }
 
@@ -154,6 +213,12 @@ export interface CompletedRepetitionData {
   /** Unique monotonic attempt identifier (populated for REHAB24-6 exercises). */
   attemptId?: number;
   peakAngleDeg: number;
+  /** Minimum interior bent-knee angle (hip–knee–ankle, degrees) reached during Forward Lunge (~85°–95°). */
+  minKneeAngleDeg?: number;
+  /** Selected leg's interior knee angle (degrees) at completion. */
+  selectedKneeAngleDeg?: number;
+  /** Locked anatomical side used for this repetition. */
+  workingSide?: 'left' | 'right' | 'bilateral';
   targetAngleDeg: number;
   ruleFormScore: number;
   isAccepted: boolean;
@@ -198,6 +263,7 @@ export function createInitialRuleEngineState(
     rehab246PostureStats: createInitialRehab246CyclePostureStats(),
     rehab246LiveFormScore: null,
     rehab246Tracker: createInitialRehab246RepTracker(),
+    forwardLungeTracker: createInitialForwardLungeTracker(),
   };
 }
 
@@ -238,6 +304,7 @@ export function resetPendingRepetitionCycle(
       activeAttemptId: null,
       phase: 'IDLE',
       peakAngleDeg: 0,
+      minKneeAngleDeg: 180,
       targetReached: false,
       returnDetected: false,
       cycleCompleted: false,
@@ -245,6 +312,11 @@ export function resetPendingRepetitionCycle(
       trackingQuality: overrides?.isPausedByQualityGate ? 'TRACKING_LOST' : 'IDLE',
       activeLockedSide: null,
       violationStreakByCode: {},
+    },
+    forwardLungeTracker: {
+      ...createInitialForwardLungeTracker(),
+      lastCompletedMinKneeAngleDeg:
+        prevState.forwardLungeTracker?.lastCompletedMinKneeAngleDeg ?? null,
     },
   };
 }
@@ -1007,7 +1079,19 @@ function processRehab246ExerciseFrame(
     }
   } else {
     // Ex5: Forward Lunge (exercise_id === 9)
-    if (!workingSide) {
+    const assignedLat = normalizeLateralitySelection(
+      (exercise as { assignment?: { laterality?: string | null } }).assignment?.laterality,
+    );
+    const effectiveLungeSide: 'left' | 'right' | undefined =
+      workingSide === 'left' || workingSide === 'right'
+        ? workingSide
+        : assignedLat === 'LEFT_ONLY'
+          ? 'left'
+          : assignedLat === 'RIGHT_ONLY'
+            ? 'right'
+            : undefined;
+
+    if (!effectiveLungeSide) {
       const state = withSyncedExerciseCounts(resetPendingRepetitionCycle(prevState, {
         isPausedByQualityGate: true,
         activeCueEn: 'Confirm your prescribed lead leg before starting.',
@@ -1015,9 +1099,10 @@ function processRehab246ExerciseFrame(
       }));
       return { state, completedRepetition: null };
     }
+
     const analysis = analyzeForwardLungeFrame(frame, {
       protocol: forwardLungeProtocol,
-      workingSide,
+      workingSide: effectiveLungeSide,
     });
     if (!analysis.isReliable || analysis.primaryAngleDeg === null) {
       return handleTrackingInterruption(
@@ -1028,26 +1113,101 @@ function processRehab246ExerciseFrame(
       );
     }
 
-    const rawFrontSide: 'left' | 'right' =
-      analysis.activeSide === 'right' ? 'right' : 'left';
-    const isCycleActive =
-      prevTracker.phase === 'MOVEMENT_STARTED' ||
-      prevTracker.phase === 'TARGET_REACHED' ||
-      prevTracker.phase === 'RETURNING';
-    const lockedFrontSide: 'left' | 'right' =
-      isCycleActive &&
-      (prevTracker.activeLockedSide === 'left' ||
-        prevTracker.activeLockedSide === 'right')
-        ? prevTracker.activeLockedSide
-        : rawFrontSide;
-
+    // Strictly lock onto the therapist-prescribed anatomical leg across the entire repetition.
+    // Never switch to the opposite leg mid-repetition even if the trailing knee bends deeper.
+    const lockedFrontSide: 'left' | 'right' = effectiveLungeSide;
     detectedActiveSide = lockedFrontSide;
-    const frontKneeInt = calculateJointAngleDeg(
+
+    const rawSelectedKneeInt = calculateJointAngleDeg(
       frame.joints[`${lockedFrontSide}_hip`],
       frame.joints[`${lockedFrontSide}_knee`],
       frame.joints[`${lockedFrontSide}_ankle`],
     );
+
+    const prevLungeTrackerForAngle =
+      prevState.forwardLungeTracker ?? createInitialForwardLungeTracker();
+    const sameContinuousSide =
+      prevLungeTrackerForAngle.lockedSide === lockedFrontSide &&
+      prevTracker.trackingGraceCount === 0;
+    const updatedRawHistory = sameContinuousSide
+      ? [...prevLungeTrackerForAngle.recentRawKneeAngles.slice(-2), rawSelectedKneeInt]
+      : [rawSelectedKneeInt];
+    // Suppress 1-frame MediaPipe spikes on live >11fps streams while keeping sparse test frames exact
+    const frontKneeInt =
+      frameDeltaMs < 90 && updatedRawHistory.length >= 3
+        ? medianOfRecentAngles(updatedRawHistory)
+        : rawSelectedKneeInt;
+
     measuredExcursionDeg = Math.max(0, 180 - frontKneeInt);
+
+    // Detect if the patient stepped forward with the WRONG (opposite) leg while leaving the
+    // prescribed leg trailing behind.
+    const oppositeSide: 'left' | 'right' = lockedFrontSide === 'left' ? 'right' : 'left';
+    const oppositeLegVisible =
+      !frame.joints[`${oppositeSide}_hip`]?.isMissing &&
+      frame.joints[`${oppositeSide}_hip`].confidence >= 0.3 &&
+      !frame.joints[`${oppositeSide}_knee`]?.isMissing &&
+      frame.joints[`${oppositeSide}_knee`].confidence >= 0.3 &&
+      !frame.joints[`${oppositeSide}_ankle`]?.isMissing &&
+      frame.joints[`${oppositeSide}_ankle`].confidence >= 0.3;
+    const selectedHipFlexDeg = Number(analysis.measurements.hip_flexion_angle_deg ?? 0);
+    const oppositeHipFlexDeg = Number(
+      analysis.compensationIndicators.oppositeHipFlexionDeg ?? 0,
+    );
+    const wrongLegForwardStep =
+      oppositeLegVisible &&
+      oppositeHipFlexDeg >= 35 &&
+      oppositeHipFlexDeg - selectedHipFlexDeg >= 25;
+
+    const lungeCycleAlreadyActive =
+      prevLungeTrackerForAngle.lockedSide === lockedFrontSide &&
+      (prevLungeTrackerForAngle.phase === 'LOWERING' ||
+        prevLungeTrackerForAngle.phase === 'BOTTOM' ||
+        prevLungeTrackerForAngle.phase === 'RISING');
+
+    if (wrongLegForwardStep && !lungeCycleAlreadyActive) {
+      return {
+        state: withSyncedExerciseCounts({
+          ...prevState,
+          activeSide: lockedFrontSide,
+          isPausedByQualityGate: true,
+          activeCueEn: `SIDE_SWITCH_BLOCKED: step forward with your prescribed ${lockedFrontSide.toUpperCase()} leg.`,
+          activeCueUr: `SIDE_SWITCH_BLOCKED: اپنا مقررہ ${lockedFrontSide === 'left' ? 'بایاں' : 'دایاں'} پاؤں آگے بڑھائیں۔`,
+          forwardLungeTracker: {
+            ...prevLungeTrackerForAngle,
+            lockedSide: lockedFrontSide,
+            currentKneeAngleDeg: frontKneeInt,
+            recentRawKneeAngles: updatedRawHistory,
+          },
+        }),
+        completedRepetition: null,
+      };
+    }
+
+    if (wrongLegForwardStep && lungeCycleAlreadyActive) {
+      candidateFrameViolations.push({
+        code: 'WRONG_WORKING_LEG',
+        title_en: `Stepped forward with ${oppositeSide} leg instead of prescribed ${lockedFrontSide} leg`,
+        title_ur: 'مقررہ ٹانگ کے بجائے دوسری ٹانگ سے لنج کیا گیا',
+        cue_en: `Step forward with your prescribed ${lockedFrontSide} leg.`,
+        cue_ur: `اپنے مقررہ ${lockedFrontSide === 'left' ? 'بائیں' : 'دائیں'} پاؤں سے آگے قدم بڑھائیں۔`,
+        severity: 'Needs focus',
+        set_no: prevState.currentSet,
+        rep_no: nextAttemptRepNo,
+        timestamp_ms: frame.timestampMs,
+        measured_angle_deg: frontKneeInt,
+        target_angle_deg: 90,
+        affectedJoints: [
+          `${lockedFrontSide}_hip`,
+          `${lockedFrontSide}_knee`,
+          `${lockedFrontSide}_ankle`,
+        ],
+        affectedBones: [
+          [`${lockedFrontSide}_hip`, `${lockedFrontSide}_knee`],
+          [`${lockedFrontSide}_knee`, `${lockedFrontSide}_ankle`],
+        ],
+      });
+    }
 
     const trunkDeg = analysis.trunkInclinationDeg ?? 0;
     const kneeOverToeNorm = analysis.measurements.knee_over_toe_offset_norm ?? 0;
@@ -1195,6 +1355,10 @@ function processRehab246ExerciseFrame(
     targetReachedFlag: boolean,
     returnDetectedFlag: boolean,
     cycleCompletedFlag: boolean,
+    lungeAngles?: {
+      minKneeAngleDeg: number;
+      selectedKneeAngleDeg: number;
+    },
   ) => {
     // Duplicate-terminalization guard: each attemptId can have AT MOST ONE terminal decision
     if (nextTracker.lastTerminalAttemptId === attemptId) {
@@ -1257,6 +1421,11 @@ function processRehab246ExerciseFrame(
     nextTracker.lastTerminalAttemptId = attemptId;
     nextTracker.phase = 'COMPLETED';
     nextTracker.peakAngleDeg = peakAngle;
+    if (lungeAngles) {
+      nextTracker.minKneeAngleDeg = Math.round(lungeAngles.minKneeAngleDeg);
+      nextTracker.selectedKneeAngleDeg = Math.round(lungeAngles.selectedKneeAngleDeg);
+      nextTracker.lastMinKneeAngleDeg = Math.round(lungeAngles.minKneeAngleDeg);
+    }
     nextTracker.targetReached = targetReachedFlag;
     nextTracker.returnDetected = returnDetectedFlag;
     nextTracker.cycleCompleted = cycleCompletedFlag;
@@ -1279,6 +1448,13 @@ function processRehab246ExerciseFrame(
         setNo: prevState.currentSet,
         attemptId,
         peakAngleDeg: Math.round(peakAngle),
+        ...(lungeAngles
+          ? {
+              minKneeAngleDeg: Math.round(lungeAngles.minKneeAngleDeg),
+              selectedKneeAngleDeg: Math.round(lungeAngles.selectedKneeAngleDeg),
+            }
+          : {}),
+        workingSide: detectedActiveSide,
         targetAngleDeg: thresholds.targetAngleDeg,
         ruleFormScore: decisionRes.formScore,
         isAccepted: true,
@@ -1319,6 +1495,13 @@ function processRehab246ExerciseFrame(
         setNo: prevState.currentSet,
         attemptId,
         peakAngleDeg: Math.round(peakAngle),
+        ...(lungeAngles
+          ? {
+              minKneeAngleDeg: Math.round(lungeAngles.minKneeAngleDeg),
+              selectedKneeAngleDeg: Math.round(lungeAngles.selectedKneeAngleDeg),
+            }
+          : {}),
+        workingSide: detectedActiveSide,
         targetAngleDeg: thresholds.targetAngleDeg,
         ruleFormScore: decisionRes.formScore,
         isAccepted: false,
@@ -1332,7 +1515,7 @@ function processRehab246ExerciseFrame(
     }
 
     nextCycleTracker.hasValidatedStartPosition =
-      measuredExcursionDeg <= thresholds.restMaxDeg;
+      measuredExcursionDeg <= thresholds.returnConfirmDeg;
     nextCycleTracker.validPeakObserved = false;
     nextCycleTracker.directionReversals = 0;
     nextCycleTracker.cycleStartTimestampMs = null;
@@ -1340,7 +1523,362 @@ function processRehab246ExerciseFrame(
     nextCycleTracker.frameCountInCycle = 0;
   };
 
-  if (nextTracker.phase === 'IDLE') {
+  let nextForwardLungeTracker: ForwardLungeCycleTracker | undefined =
+    prevState.forwardLungeTracker;
+
+  if (exercise.exercise_id === 9) {
+    // =========================================================================
+    // DEDICATED FORWARD LUNGE LOWERING-AND-RISING STATE MACHINE
+    //   UNINITIALIZED -> STANDING -> LOWERING -> BOTTOM -> RISING -> STANDING
+    //   Operates strictly on the locked anatomical leg's interior knee angle
+    //   (hip–knee–ankle: ~180° standing upright -> ~90° bent-knee lunge bottom)
+    // =========================================================================
+    const lockedLungeSide: 'left' | 'right' =
+      detectedActiveSide === 'right' ? 'right' : 'left';
+    const rawLungeAngle = calculateJointAngleDeg(
+      frame.joints[`${lockedLungeSide}_hip`],
+      frame.joints[`${lockedLungeSide}_knee`],
+      frame.joints[`${lockedLungeSide}_ankle`],
+    );
+    const prevLungeBase =
+      prevState.forwardLungeTracker ?? createInitialForwardLungeTracker();
+    // Reset pending lunge cycle cleanly if the prescribed side switched between bilateral blocks
+    const prevLunge: ForwardLungeCycleTracker =
+      prevLungeBase.lockedSide !== null && prevLungeBase.lockedSide !== lockedLungeSide
+        ? {
+            ...createInitialForwardLungeTracker(),
+            lockedSide: lockedLungeSide,
+            lastCompletedMinKneeAngleDeg: prevLungeBase.lastCompletedMinKneeAngleDeg,
+          }
+        : prevLungeBase;
+
+    const rawHistory =
+      prevLunge.lockedSide === lockedLungeSide && prevTracker.trackingGraceCount === 0
+        ? [...prevLunge.recentRawKneeAngles.slice(-2), rawLungeAngle]
+        : [rawLungeAngle];
+    const selectedKneeDeg =
+      frameDeltaMs < 90 && rawHistory.length >= 3
+        ? medianOfRecentAngles(rawHistory)
+        : rawLungeAngle;
+
+    const standingReadyMinKneeDeg = 180 - thresholds.restMaxDeg; // e.g. 160°
+    const loweringStartMaxKneeDeg = 180 - thresholds.movementStartDeg; // e.g. 150°
+    const targetBottomMaxKneeDeg = 180 - thresholds.targetAchievementDeg; // e.g. 99°
+    const standingReturnMinKneeDeg = 180 - thresholds.returnConfirmDeg; // e.g. 156°
+    const risingConfirmDeltaDeg = thresholds.returnDropDeg; // e.g. 12°
+
+    const nextLunge: ForwardLungeCycleTracker = {
+      ...prevLunge,
+      lockedSide: lockedLungeSide,
+      currentKneeAngleDeg: selectedKneeDeg,
+      recentRawKneeAngles: rawHistory,
+    };
+    nextTracker.selectedKneeAngleDeg = Math.round(selectedKneeDeg);
+
+    // If previous frame completed a cycle while already at upright return, ensure STANDING is armed
+    // so consecutive valid lunges are never missed.
+    if (
+      prevTracker.phase === 'COMPLETED' &&
+      nextLunge.phase !== 'LOWERING' &&
+      nextLunge.phase !== 'BOTTOM' &&
+      nextLunge.phase !== 'RISING'
+    ) {
+      nextLunge.phase =
+        selectedKneeDeg >= standingReturnMinKneeDeg ? 'STANDING' : nextLunge.phase;
+    }
+
+    if (nextLunge.phase === 'UNINITIALIZED') {
+      if (selectedKneeDeg >= standingReadyMinKneeDeg) {
+        nextLunge.phase = 'STANDING';
+        nextLunge.startKneeAngleDeg = selectedKneeDeg;
+        nextLunge.minKneeAngleDeg = selectedKneeDeg;
+        nextLunge.maxRiseKneeAngleDeg = selectedKneeDeg;
+        nextLunge.loweringObserved = false;
+        nextLunge.bottomReached = false;
+        nextLunge.risingObserved = false;
+        nextLunge.loweringFrames = 0;
+        nextLunge.bottomFrames = 0;
+        nextLunge.risingFrames = 0;
+
+        nextTracker.phase = 'READY';
+        nextTracker.startAngleDeg = Math.max(0, 180 - selectedKneeDeg);
+        nextTracker.peakAngleDeg = 0;
+        nextTracker.minKneeAngleDeg = Math.round(selectedKneeDeg);
+        nextTracker.targetReached = false;
+        nextTracker.returnDetected = false;
+        nextTracker.cycleCompleted = false;
+        nextCycleTracker.hasValidatedStartPosition = true;
+      } else {
+        nextTracker.phase = 'IDLE';
+      }
+    } else if (nextLunge.phase === 'STANDING') {
+      if (selectedKneeDeg >= standingReadyMinKneeDeg) {
+        nextLunge.startKneeAngleDeg = selectedKneeDeg;
+        nextLunge.minKneeAngleDeg = selectedKneeDeg;
+        nextTracker.phase = 'READY';
+        nextTracker.startAngleDeg = Math.max(0, 180 - selectedKneeDeg);
+        nextTracker.minKneeAngleDeg = Math.round(selectedKneeDeg);
+        nextCycleTracker.hasValidatedStartPosition = true;
+      } else if (selectedKneeDeg <= loweringStartMaxKneeDeg) {
+        // Genuine lowering begins from a validated upright stance
+        const newAttemptId = nextTracker.nextAttemptSeq;
+        nextTracker.nextAttemptSeq = newAttemptId + 1;
+        nextTracker.activeAttemptId = newAttemptId;
+        nextTracker.phase = 'MOVEMENT_STARTED';
+        nextTracker.peakAngleDeg = Math.max(0, 180 - selectedKneeDeg);
+        nextTracker.minKneeAngleDeg = Math.round(selectedKneeDeg);
+        nextTracker.targetReached = false;
+        nextTracker.returnDetected = false;
+        nextTracker.cycleCompleted = false;
+        nextTracker.activeLockedSide = lockedLungeSide;
+        nextAttemptState = 'IN_PROGRESS';
+
+        nextLunge.phase = 'LOWERING';
+        nextLunge.minKneeAngleDeg = selectedKneeDeg;
+        nextLunge.maxRiseKneeAngleDeg = selectedKneeDeg;
+        nextLunge.loweringObserved = true;
+        nextLunge.bottomReached = false;
+        nextLunge.risingObserved = false;
+        nextLunge.loweringFrames = 1;
+        nextLunge.bottomFrames = 0;
+        nextLunge.risingFrames = 0;
+
+        nextPostureStats = updateRehab246CyclePostureStats(
+          createInitialRehab246CyclePostureStats(),
+          postureSample,
+        );
+        nextCycleTracker.cycleStartTimestampMs = frame.timestampMs;
+        nextCycleTracker.cycleActiveSide = lockedLungeSide;
+        nextCycleTracker.concentricMaxDeg = Math.max(0, 180 - selectedKneeDeg);
+        nextCycleTracker.eccentricMinDeg = Infinity;
+        nextCycleTracker.directionReversals = 0;
+        nextCycleTracker.frameCountInCycle = 1;
+      } else {
+        // Within standing hysteresis band (e.g. 151°–159°): stay armed in STANDING without false trigger
+        nextTracker.phase = 'READY';
+      }
+    } else if (nextLunge.phase === 'LOWERING') {
+      nextCycleTracker.frameCountInCycle += 1;
+      nextLunge.loweringFrames += 1;
+      nextLunge.minKneeAngleDeg = Math.min(nextLunge.minKneeAngleDeg, selectedKneeDeg);
+      const peakExcursion = Math.max(0, 180 - nextLunge.minKneeAngleDeg);
+      nextTracker.peakAngleDeg = peakExcursion;
+      nextTracker.minKneeAngleDeg = Math.round(nextLunge.minKneeAngleDeg);
+
+      if (peakExcursion > nextCycleTracker.concentricMaxDeg) {
+        nextCycleTracker.concentricMaxDeg = peakExcursion;
+      } else if (
+        selectedKneeDeg < standingReturnMinKneeDeg &&
+        selectedKneeDeg - nextLunge.minKneeAngleDeg >= 18
+      ) {
+        nextCycleTracker.directionReversals += 1;
+        nextCycleTracker.concentricMaxDeg = Math.max(0, 180 - selectedKneeDeg);
+      }
+
+      if (selectedKneeDeg <= targetBottomMaxKneeDeg) {
+        // Target bent-knee depth genuinely reached after entering LOWERING
+        nextLunge.phase = 'BOTTOM';
+        nextLunge.bottomReached = true;
+        nextLunge.bottomFrames = 1;
+        nextLunge.maxRiseKneeAngleDeg = selectedKneeDeg;
+
+        nextTracker.phase = 'TARGET_REACHED';
+        nextTracker.targetReached = true;
+        nextCycleTracker.validPeakObserved = true;
+      } else if (selectedKneeDeg >= standingReturnMinKneeDeg) {
+        // Returned to upright standing WITHOUT reaching valid lunge depth
+        const cycleDurationMs =
+          nextCycleTracker.cycleStartTimestampMs !== null
+            ? frame.timestampMs - nextCycleTracker.cycleStartTimestampMs
+            : 0;
+        const isMeaningfulShallowAttempt =
+          peakExcursion >= thresholds.meaningfulAttemptMinDeg &&
+          cycleDurationMs >= thresholds.minCycleDurationMs;
+
+        const attemptedMinKnee = nextLunge.minKneeAngleDeg;
+        // Re-arm STANDING cleanly
+        nextLunge.phase = 'STANDING';
+        nextLunge.startKneeAngleDeg = selectedKneeDeg;
+        nextLunge.minKneeAngleDeg = selectedKneeDeg;
+        nextLunge.maxRiseKneeAngleDeg = selectedKneeDeg;
+        nextLunge.loweringObserved = false;
+        nextLunge.bottomReached = false;
+        nextLunge.risingObserved = false;
+        nextLunge.loweringFrames = 0;
+        nextLunge.bottomFrames = 0;
+        nextLunge.risingFrames = 0;
+
+        if (isMeaningfulShallowAttempt && nextTracker.activeAttemptId !== null) {
+          finalizeCompletedAttempt(
+            nextTracker.activeAttemptId,
+            peakExcursion,
+            false,
+            true,
+            true,
+            {
+              minKneeAngleDeg: attemptedMinKnee,
+              selectedKneeAngleDeg: selectedKneeDeg,
+            },
+          );
+        } else {
+          // Minor knee bend or 1-frame spike: return quietly to READY without false/rejected count
+          nextTracker.phase = 'READY';
+          nextTracker.activeAttemptId = null;
+          nextTracker.peakAngleDeg = 0;
+          nextTracker.minKneeAngleDeg = Math.round(selectedKneeDeg);
+          nextTracker.targetReached = false;
+          nextTracker.returnDetected = false;
+          nextTracker.cycleCompleted = false;
+          nextTracker.activeLockedSide = null;
+          nextTracker.violationStreakByCode = {};
+          nextCycleTracker.cycleStartTimestampMs = null;
+          nextCycleTracker.frameCountInCycle = 0;
+          nextCycleTracker.directionReversals = 0;
+        }
+      } else {
+        nextTracker.phase = 'MOVEMENT_STARTED';
+      }
+    } else if (nextLunge.phase === 'BOTTOM') {
+      nextCycleTracker.frameCountInCycle += 1;
+      nextLunge.bottomFrames += 1;
+      nextLunge.minKneeAngleDeg = Math.min(nextLunge.minKneeAngleDeg, selectedKneeDeg);
+      const peakExcursion = Math.max(0, 180 - nextLunge.minKneeAngleDeg);
+      nextTracker.peakAngleDeg = peakExcursion;
+      nextTracker.minKneeAngleDeg = Math.round(nextLunge.minKneeAngleDeg);
+      nextTracker.targetReached = true;
+      nextCycleTracker.validPeakObserved = true;
+
+      const risenFromBottom =
+        selectedKneeDeg - nextLunge.minKneeAngleDeg >= risingConfirmDeltaDeg ||
+        selectedKneeDeg > targetBottomMaxKneeDeg + 6;
+
+      if (risenFromBottom && selectedKneeDeg < standingReturnMinKneeDeg) {
+        // Genuine rising phase detected on the way back up
+        nextLunge.phase = 'RISING';
+        nextLunge.risingObserved = true;
+        nextLunge.risingFrames = 1;
+        nextLunge.maxRiseKneeAngleDeg = selectedKneeDeg;
+
+        nextTracker.phase = 'RETURNING';
+        nextTracker.returnDetected = true;
+        nextCycleTracker.eccentricMinDeg = Math.max(0, 180 - selectedKneeDeg);
+      } else if (risenFromBottom && selectedKneeDeg >= standingReturnMinKneeDeg) {
+        // Guard against single-frame teleport from bottom straight to standing without a rising sample:
+        // discard single-frame bottom spikes, or require genuine sustained bottom (>= 2 bottom frames at coarse cadence)
+        if (nextLunge.bottomFrames >= 2 && frameDeltaMs >= 180 && nextTracker.activeAttemptId !== null) {
+          const achievedMinKnee = nextLunge.minKneeAngleDeg;
+          nextLunge.lastCompletedMinKneeAngleDeg = Math.round(achievedMinKnee);
+          nextLunge.phase = 'STANDING';
+          nextLunge.startKneeAngleDeg = selectedKneeDeg;
+          nextLunge.minKneeAngleDeg = selectedKneeDeg;
+          nextLunge.maxRiseKneeAngleDeg = selectedKneeDeg;
+          nextLunge.loweringObserved = false;
+          nextLunge.bottomReached = false;
+          nextLunge.risingObserved = false;
+          nextLunge.loweringFrames = 0;
+          nextLunge.bottomFrames = 0;
+          nextLunge.risingFrames = 0;
+
+          finalizeCompletedAttempt(
+            nextTracker.activeAttemptId,
+            peakExcursion,
+            true,
+            true,
+            true,
+            {
+              minKneeAngleDeg: achievedMinKnee,
+              selectedKneeAngleDeg: selectedKneeDeg,
+            },
+          );
+        } else {
+          // Single-frame bottom spike jumping straight back to standing without rising: discard safely
+          nextLunge.phase = 'STANDING';
+          nextLunge.startKneeAngleDeg = selectedKneeDeg;
+          nextLunge.minKneeAngleDeg = selectedKneeDeg;
+          nextLunge.maxRiseKneeAngleDeg = selectedKneeDeg;
+          nextLunge.loweringObserved = false;
+          nextLunge.bottomReached = false;
+          nextLunge.risingObserved = false;
+          nextLunge.loweringFrames = 0;
+          nextLunge.bottomFrames = 0;
+          nextLunge.risingFrames = 0;
+
+          nextTracker.phase = 'READY';
+          nextTracker.activeAttemptId = null;
+          nextTracker.peakAngleDeg = 0;
+          nextTracker.minKneeAngleDeg = Math.round(selectedKneeDeg);
+          nextTracker.targetReached = false;
+          nextTracker.returnDetected = false;
+          nextTracker.cycleCompleted = false;
+          nextTracker.activeLockedSide = null;
+          nextTracker.violationStreakByCode = {};
+          nextCycleTracker.cycleStartTimestampMs = null;
+          nextCycleTracker.frameCountInCycle = 0;
+          nextCycleTracker.directionReversals = 0;
+        }
+      } else {
+        // Holding at the bottom of the lunge: never increments reps while down
+        nextTracker.phase = 'TARGET_REACHED';
+      }
+    } else if (nextLunge.phase === 'RISING') {
+      nextCycleTracker.frameCountInCycle += 1;
+      nextLunge.risingFrames += 1;
+      nextLunge.minKneeAngleDeg = Math.min(nextLunge.minKneeAngleDeg, selectedKneeDeg);
+      const peakExcursion = Math.max(0, 180 - nextLunge.minKneeAngleDeg);
+      nextTracker.peakAngleDeg = peakExcursion;
+      nextTracker.minKneeAngleDeg = Math.round(nextLunge.minKneeAngleDeg);
+      nextTracker.returnDetected = true;
+
+      if (selectedKneeDeg > nextLunge.maxRiseKneeAngleDeg) {
+        nextLunge.maxRiseKneeAngleDeg = selectedKneeDeg;
+        nextCycleTracker.eccentricMinDeg = Math.max(0, 180 - selectedKneeDeg);
+      } else if (nextLunge.maxRiseKneeAngleDeg - selectedKneeDeg >= 18) {
+        // Mid-ascent downward bounce before full standing extension: stay in SAME single cycle
+        nextCycleTracker.directionReversals += 1;
+        nextLunge.maxRiseKneeAngleDeg = selectedKneeDeg;
+        nextCycleTracker.eccentricMinDeg = Math.max(0, 180 - selectedKneeDeg);
+      }
+
+      if (
+        selectedKneeDeg >= standingReturnMinKneeDeg &&
+        nextLunge.loweringObserved &&
+        nextLunge.bottomReached &&
+        nextLunge.risingObserved
+      ) {
+        const achievedMinKnee = nextLunge.minKneeAngleDeg;
+        nextLunge.lastCompletedMinKneeAngleDeg = Math.round(achievedMinKnee);
+        // Immediately re-arm STANDING so the next valid lowering-and-rising cycle is never missed
+        nextLunge.phase = 'STANDING';
+        nextLunge.startKneeAngleDeg = selectedKneeDeg;
+        nextLunge.minKneeAngleDeg = selectedKneeDeg;
+        nextLunge.maxRiseKneeAngleDeg = selectedKneeDeg;
+        nextLunge.loweringObserved = false;
+        nextLunge.bottomReached = false;
+        nextLunge.risingObserved = false;
+        nextLunge.loweringFrames = 0;
+        nextLunge.bottomFrames = 0;
+        nextLunge.risingFrames = 0;
+
+        if (nextTracker.activeAttemptId !== null) {
+          finalizeCompletedAttempt(
+            nextTracker.activeAttemptId,
+            peakExcursion,
+            true,
+            true,
+            true,
+            {
+              minKneeAngleDeg: achievedMinKnee,
+              selectedKneeAngleDeg: selectedKneeDeg,
+            },
+          );
+        }
+      } else {
+        nextTracker.phase = 'RETURNING';
+      }
+    }
+
+    nextForwardLungeTracker = nextLunge;
+  } else if (nextTracker.phase === 'IDLE') {
     if (measuredExcursionDeg <= thresholds.restMaxDeg) {
       nextTracker.phase = 'READY';
       nextTracker.startAngleDeg = measuredExcursionDeg;
@@ -1602,6 +2140,9 @@ function processRehab246ExerciseFrame(
         : createInitialRehab246CyclePostureStats(),
       rehab246LiveFormScore: nextLiveFormScore,
       rehab246Tracker: nextTracker,
+      ...(nextForwardLungeTracker
+        ? { forwardLungeTracker: nextForwardLungeTracker }
+        : {}),
       debugTelemetry: telemetry,
     }),
     completedRepetition,

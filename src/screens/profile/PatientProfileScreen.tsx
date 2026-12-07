@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Alert,
   ScrollView,
   StyleSheet,
   Switch,
@@ -46,12 +47,190 @@ export const PatientProfileScreen: React.FC<PatientProfileScreenProps> = ({
     setSelectedTemporalModel,
     voiceGuidanceEnabled,
     setVoiceGuidanceEnabled,
+    updatePatientProfile,
+    updatePatientCredentials,
     logout,
   } = useAppContext();
 
   const isUr = language === 'ur';
   const [azureKey, setAzureKey] = useState<string>('');
   const [azureRegion, setAzureRegion] = useState<string>('eastus');
+  const [phoneInput, setPhoneInput] = useState<string>(patient?.phone_number ?? '');
+  const [goalsInput, setGoalsInput] = useState<string>(
+    patient?.rehabilitation_goals ?? '',
+  );
+  const [profileSavedMsg, setProfileSavedMsg] = useState<string | null>(null);
+
+  // Account Security (Email & Password change)
+  const [currentPassword, setCurrentPassword] = useState<string>('');
+  const [newEmail, setNewEmail] = useState<string>('');
+  const [confirmEmail, setConfirmEmail] = useState<string>('');
+  const [newPassword, setNewPassword] = useState<string>('');
+  const [confirmPassword, setConfirmPassword] = useState<string>('');
+  const [securityStatus, setSecurityStatus] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [updatingSecurity, setUpdatingSecurity] = useState<boolean>(false);
+
+  const performCredentialsUpdate = async () => {
+    setUpdatingSecurity(true);
+    setSecurityStatus(null);
+    try {
+      const payload: {
+        current_password: string;
+        new_email?: string;
+        new_password?: string;
+        confirm_password?: string;
+      } = {
+        current_password: currentPassword,
+      };
+      if (newEmail.trim()) {
+        payload.new_email = newEmail.trim().toLowerCase();
+      }
+      if (newPassword) {
+        payload.new_password = newPassword;
+        payload.confirm_password = confirmPassword;
+      }
+      const res = await updatePatientCredentials(payload);
+      setCurrentPassword('');
+      setNewEmail('');
+      setConfirmEmail('');
+      setNewPassword('');
+      setConfirmPassword('');
+      const updatedLabel = res.updated_fields.join(' & ');
+      setSecurityStatus({
+        type: 'success',
+        text: isUr
+          ? 'آپ کے اکاؤنٹ کی معلومات کامیابی سے اپ ڈیٹ ہو گئیں۔'
+          : `Successfully updated your ${updatedLabel || 'account credentials'}.`,
+      });
+    } catch (err) {
+      setSecurityStatus({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Unable to update email or password.',
+      });
+    } finally {
+      setUpdatingSecurity(false);
+    }
+  };
+
+  const handleRequestCredentialsUpdate = () => {
+    setSecurityStatus(null);
+    const trimmedEmail = newEmail.trim().toLowerCase();
+    const trimmedConfirmEmail = confirmEmail.trim().toLowerCase();
+
+    if (!currentPassword) {
+      setSecurityStatus({
+        type: 'error',
+        text: isUr
+          ? 'تبدیلی کی تصدیق کے لیے موجودہ پاس ورڈ درج کریں۔'
+          : 'Enter your current password to confirm account changes.',
+      });
+      return;
+    }
+    if (!trimmedEmail && !newPassword) {
+      setSecurityStatus({
+        type: 'error',
+        text: isUr
+          ? 'نیا ای میل یا نیا پاس ورڈ درج کریں۔'
+          : 'Enter a new email address and/or a new password to update.',
+      });
+      return;
+    }
+    if (trimmedEmail) {
+      const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail);
+      if (!emailOk) {
+        setSecurityStatus({
+          type: 'error',
+          text: isUr
+            ? 'براہ کرم درست ای میل ایڈریس درج کریں۔'
+            : 'Please enter a valid email address.',
+        });
+        return;
+      }
+      if (trimmedEmail !== trimmedConfirmEmail) {
+        setSecurityStatus({
+          type: 'error',
+          text: isUr
+            ? 'نیا ای میل اور تصدیقی ای میل مطابقت نہیں رکھتے۔'
+            : 'New email and confirmation email do not match.',
+        });
+        return;
+      }
+    }
+    if (newPassword) {
+      const strongEnough =
+        newPassword.length >= 8 &&
+        /[A-Za-z]/.test(newPassword) &&
+        /\d/.test(newPassword);
+      if (!strongEnough) {
+        setSecurityStatus({
+          type: 'error',
+          text: isUr
+            ? 'نیا پاس ورڈ کم از کم 8 حروف کا ہو اور اس میں حروف اور اعداد دونوں شامل ہوں۔'
+            : 'New password must be at least 8 characters and include both letters and numbers.',
+        });
+        return;
+      }
+      if (newPassword !== confirmPassword) {
+        setSecurityStatus({
+          type: 'error',
+          text: isUr
+            ? 'نیا پاس ورڈ اور تصدیقی پاس ورڈ مطابقت نہیں رکھتے۔'
+            : 'New password and confirmation do not match.',
+        });
+        return;
+      }
+    }
+
+    const summaryParts: string[] = [];
+    if (trimmedEmail) summaryParts.push(`email to ${trimmedEmail}`);
+    if (newPassword) summaryParts.push('password');
+
+    if (Alert && typeof Alert.alert === 'function') {
+      Alert.alert(
+        isUr ? 'اکاؤنٹ کی تبدیلی کی تصدیق کریں' : 'Confirm Account Update',
+        isUr
+          ? 'کیا آپ واقعی اپنے اکاؤنٹ کا ای میل/پاس ورڈ تبدیل کرنا چاہتے ہیں؟'
+          : `Are you sure you want to update your ${summaryParts.join(' and ')}?`,
+        [
+          { text: isUr ? 'منسوخ کریں' : 'Cancel', style: 'cancel' },
+          {
+            text: isUr ? 'تصدیق کریں' : 'Confirm',
+            onPress: () => void performCredentialsUpdate(),
+          },
+        ],
+      );
+    } else {
+      void performCredentialsUpdate();
+    }
+  };
+
+  useEffect(() => {
+    setPhoneInput(patient?.phone_number ?? '');
+    setGoalsInput(patient?.rehabilitation_goals ?? '');
+  }, [patient?.phone_number, patient?.rehabilitation_goals]);
+
+  const handleSavePatientDetails = async () => {
+    try {
+      await updatePatientProfile({
+        phone_number: phoneInput,
+        rehabilitation_goals: goalsInput,
+      });
+      setProfileSavedMsg(
+        isUr ? 'پروفائل محفوظ کر لی گئی۔' : 'Profile saved to backend.',
+      );
+      setTimeout(() => setProfileSavedMsg(null), 3000);
+    } catch (err) {
+      setProfileSavedMsg(
+        err instanceof Error ? err.message : 'Unable to save profile.',
+      );
+    }
+  };
 
   const handleSaveAzureConfig = () => {
     azureSpeechService.configure({
@@ -90,16 +269,154 @@ export const PatientProfileScreen: React.FC<PatientProfileScreenProps> = ({
           </Text>
           <Text style={[styles.valuePrimary, isUr && styles.textRight]}>
             {isUr
-              ? (patient?.full_name_ur ?? 'عائشہ ملک')
-              : (patient?.full_name ?? 'Ayesha Malik')}
+              ? (patient?.full_name_ur ?? patient?.full_name ?? '—')
+              : (patient?.full_name ?? '—')}
           </Text>
           <Text style={[styles.valueSub, isUr && styles.textRight]}>
-            {patient?.email ?? 'ayesha.malik@rehabiq.pk'}
+            {patient?.email ?? '—'}
           </Text>
+          {patient?.condition ? (
+            <Text style={[styles.valueSub, isUr && styles.textRight]}>
+              {isUr ? 'تشخیص' : 'Condition'}: {patient.condition}
+            </Text>
+          ) : null}
           {patient?.therapist ? (
             <Text style={[styles.valueMeta, isUr && styles.textRight]}>
               {strings.profile.assignedTherapistLabel}:{' '}
               {patient.therapist.full_name} ({patient.therapist.organization})
+            </Text>
+          ) : null}
+
+          <TextInput
+            style={styles.input}
+            value={phoneInput}
+            onChangeText={setPhoneInput}
+            placeholder={isUr ? 'فون نمبر' : 'Phone number'}
+            placeholderTextColor={RehabIQTheme.colors.textMuted}
+          />
+          <TextInput
+            style={styles.input}
+            value={goalsInput}
+            onChangeText={setGoalsInput}
+            placeholder={
+              isUr ? 'بحالی کے اہداف' : 'Rehabilitation goals'
+            }
+            placeholderTextColor={RehabIQTheme.colors.textMuted}
+          />
+          <TouchableOpacity
+            style={styles.applyBtn}
+            onPress={() => void handleSavePatientDetails()}>
+            <Text style={styles.applyBtnText}>
+              {strings.profile.saveButton}
+            </Text>
+          </TouchableOpacity>
+          {profileSavedMsg ? (
+            <Text style={[styles.metaHint, isUr && styles.textRight]}>
+              {profileSavedMsg}
+            </Text>
+          ) : null}
+        </View>
+
+        {/* Account Security: Change Email & Password */}
+        <View style={styles.card}>
+          <Text style={[styles.sectionTitle, isUr && styles.textRight]}>
+            {isUr ? 'اکاؤنٹ سیکیورٹی (ای میل اور پاس ورڈ)' : 'Account Security (Email & Password)'}
+          </Text>
+          <Text style={[styles.metaHint, isUr && styles.textRight]}>
+            {isUr
+              ? 'اپنا ای میل یا پاس ورڈ تبدیل کرنے کے لیے موجودہ پاس ورڈ کی تصدیق ضروری ہے۔'
+              : 'Verify your current password to update your sign-in email or password.'}
+          </Text>
+
+          <TextInput
+            testID="security-current-password-input"
+            style={styles.input}
+            value={currentPassword}
+            onChangeText={setCurrentPassword}
+            secureTextEntry={true}
+            autoCapitalize="none"
+            placeholder={isUr ? 'موجودہ پاس ورڈ (لازمی)' : 'Current password (required)'}
+            placeholderTextColor={RehabIQTheme.colors.textMuted}
+          />
+          <TextInput
+            testID="security-new-email-input"
+            style={styles.input}
+            value={newEmail}
+            onChangeText={setNewEmail}
+            keyboardType="email-address"
+            autoCapitalize="none"
+            placeholder={isUr ? 'نیا ای میل ایڈریس (اختیاری)' : 'New email address (optional)'}
+            placeholderTextColor={RehabIQTheme.colors.textMuted}
+          />
+          {newEmail.trim().length > 0 ? (
+            <TextInput
+              testID="security-confirm-email-input"
+              style={styles.input}
+              value={confirmEmail}
+              onChangeText={setConfirmEmail}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              placeholder={isUr ? 'نئے ای میل کی تصدیق کریں' : 'Confirm new email address'}
+              placeholderTextColor={RehabIQTheme.colors.textMuted}
+            />
+          ) : null}
+          <TextInput
+            testID="security-new-password-input"
+            style={styles.input}
+            value={newPassword}
+            onChangeText={setNewPassword}
+            secureTextEntry={true}
+            autoCapitalize="none"
+            placeholder={
+              isUr
+                ? 'نیا پاس ورڈ (کم از کم 8 حروف، حروف + اعداد)'
+                : 'New password (min 8 chars, letters & numbers)'
+            }
+            placeholderTextColor={RehabIQTheme.colors.textMuted}
+          />
+          {newPassword.length > 0 ? (
+            <TextInput
+              testID="security-confirm-password-input"
+              style={styles.input}
+              value={confirmPassword}
+              onChangeText={setConfirmPassword}
+              secureTextEntry={true}
+              autoCapitalize="none"
+              placeholder={isUr ? 'نئے پاس ورڈ کی تصدیق کریں' : 'Confirm new password'}
+              placeholderTextColor={RehabIQTheme.colors.textMuted}
+            />
+          ) : null}
+
+          <TouchableOpacity
+            testID="security-update-btn"
+            style={[styles.applyBtn, updatingSecurity && { opacity: 0.6 }]}
+            disabled={updatingSecurity}
+            onPress={handleRequestCredentialsUpdate}>
+            <Text style={styles.applyBtnText}>
+              {updatingSecurity
+                ? isUr
+                  ? 'محفوظ کیا جا رہا ہے...'
+                  : 'Updating...'
+                : isUr
+                  ? 'ای میل / پاس ورڈ اپ ڈیٹ کریں'
+                  : 'Update Email / Password'}
+            </Text>
+          </TouchableOpacity>
+
+          {securityStatus ? (
+            <Text
+              style={[
+                styles.metaHint,
+                isUr && styles.textRight,
+                {
+                  color:
+                    securityStatus.type === 'error'
+                      ? RehabIQTheme.colors.danger
+                      : RehabIQTheme.colors.primary,
+                  fontWeight: '600',
+                },
+              ]}>
+              {securityStatus.text}
             </Text>
           ) : null}
         </View>

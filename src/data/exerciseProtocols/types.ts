@@ -55,6 +55,9 @@ export type ProtocolMeasurementKey =
   | 'squat_depth_knee_angle_deg'
   | 'knee_valgus_offset_norm'
   | 'front_knee_angle_deg'
+  | 'selected_knee_angle_deg'
+  | 'min_knee_angle_deg'
+  | 'knee_flexion_excursion_deg'
   | 'back_knee_angle_deg'
   | 'stride_length_norm'
   | 'knee_over_toe_offset_norm';

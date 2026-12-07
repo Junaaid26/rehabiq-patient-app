@@ -282,3 +282,18 @@ class ProtocolAuditLogModel(Base):
     protocol_version = Column(String, nullable=False)
     details = Column(JSON, nullable=True)
     created_at = Column(String, default=lambda: datetime.utcnow().isoformat(), nullable=False)
+
+
+class NotificationModel(Base):
+    """Persistent clinical & progress notifications for both patients and therapists."""
+    __tablename__ = "notification"
+
+    notification_id = Column(String, primary_key=True, index=True)
+    recipient_role = Column(String, nullable=False, index=True)  # 'patient' | 'therapist'
+    recipient_id = Column(String, nullable=False, index=True)
+    category = Column(String, nullable=False)  # 'assignment' | 'session' | 'report' | 'progress' | 'recommendation'
+    title = Column(String, nullable=False)
+    message = Column(Text, nullable=False)
+    related_entity_id = Column(String, nullable=True)
+    is_read = Column(Boolean, default=False, nullable=False)
+    created_at = Column(String, default=lambda: datetime.utcnow().isoformat() + "Z", nullable=False)

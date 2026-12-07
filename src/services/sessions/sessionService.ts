@@ -12,7 +12,11 @@ import {
   TherapistRecommendation,
 } from '../../types';
 import { apiClient } from '../api/apiClient';
-import { computeBilateralSummaryFromMetrics } from '../pose/bilateralWorkflow';
+import {
+  computeBilateralSummaryFromMetrics,
+  resolveBilateralWorkflowMode,
+  resolveTargetRepsPerSide,
+} from '../pose/bilateralWorkflow';
 import {
   getExerciseLateralityPolicy,
   normalizeLateralitySelection,
@@ -180,10 +184,23 @@ export class SessionService {
       params.exercise.assignment?.prescribed_sets ?? params.exercise.default_sets ?? 3;
     const prescribedReps =
       params.exercise.assignment?.prescribed_reps ?? params.exercise.default_reps ?? 12;
+    const workflowMode = resolveBilateralWorkflowMode({
+      exerciseId: params.exercise.exercise_id,
+      prescribedLaterality: params.exercise.assignment?.laterality ?? null,
+      selectedOption:
+        params.workingSide === 'bilateral'
+          ? 'both'
+          : (params.workingSide ?? null),
+    });
+    const prescribedRepsPerSide = resolveTargetRepsPerSide({
+      exerciseId: params.exercise.exercise_id,
+      prescribedReps,
+      mode: workflowMode,
+    });
     const bilateralSummary = computeBilateralSummaryFromMetrics({
       repetitionMetrics: acceptedMetrics,
       prescribedSets,
-      prescribedRepsPerSide: prescribedReps,
+      prescribedRepsPerSide,
       workingSide: params.workingSide ?? null,
       setsCompleted: params.setsCompleted,
     });
